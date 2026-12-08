@@ -37,6 +37,7 @@ import app.easytv.ui.EasyTheme
 import app.easytv.ui.GuideScreen
 import app.easytv.ui.PlayerScreen
 import app.easytv.ui.SignInScreen
+import app.easytv.ui.UpdateDialog
 
 /**
  * The whole app: sign in → TV guide → watch. Nothing else.
@@ -70,6 +71,9 @@ class MainActivity : ComponentActivity() {
                         Screen.Guide -> GuideScreen(vm)
                         is Screen.Watching -> PlayerScreen(screen.channel, vm)
                     }
+                    // Update offers only appear on the guide (or the "can't connect" screen),
+                    // never on top of a programme someone is watching.
+                    if (vm.screen == Screen.Guide || vm.screen is Screen.CannotConnect) UpdateDialog(vm)
                 }
             }
         }

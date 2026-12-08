@@ -21,11 +21,23 @@ import app.easytv.data.LoginStore
 import app.easytv.data.NowNext
 import app.easytv.data.PlaylistApi
 import app.easytv.data.Programme
+import app.easytv.update.UpdateChecker
+import app.easytv.update.Updater
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import okhttp3.OkHttpClient
+
+/** Where an app update is up to. Shown as a big message box over the TV guide. */
+sealed interface UpdateState {
+    data object Idle : UpdateState
+    data class Offer(val update: UpdateChecker.Update) : UpdateState
+    data class NeedPermission(val update: UpdateChecker.Update) : UpdateState
+    data class Downloading(val percent: Int) : UpdateState
+    data object Installing : UpdateState
+    data class Problem(val message: String, val update: UpdateChecker.Update?) : UpdateState
+}
 
 /** Which of the three screens is showing. There is nothing else in the app. */
 sealed interface Screen {
@@ -71,9 +83,72 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
 
     val lastChannelId: String? get() = store.lastChannelId
 
+    // ---- Over-the-air updates ----
+    private val updateChecker = UpdateChecker(http)
+    private val updater = Updater(http)
+    var update by mutableStateOf<UpdateState>(UpdateState.Idle)
+        private set
+    private var lastUpdateCheck = 0L
+    private var lastOffered: UpdateChecker.Update? = null
+
     init {
         val saved = login
         if (saved == null) screen = Screen.SignIn else loadChannels(saved, firstTime = false)
+        checkForUpdate()
+        viewModelScope.launch {
+            Updater.installFailure.collect { message ->
+                if (message != null) {
+                    update = UpdateState.Problem(message, lastOffered)
+                    Updater.installFailure.value = null
+                }
+            }
+        }
+    }
+
+    /** Looks for a new version at most every 6 hours. Never interrupts someone watching. */
+    fun checkForUpdate() {
+        val now = System.currentTimeMillis()
+        if (now - lastUpdateCheck < 6 * 60 * 60 * 1000L) return
+        lastUpdateCheck = now
+        viewModelScope.launch {
+            val found = updateChecker.check() ?: return@launch
+            if (update is UpdateState.Idle) update = UpdateState.Offer(found)
+        }
+    }
+
+    fun updateNow(found: UpdateChecker.Update) {
+        val app = getApplication<Application>()
+        lastOffered = found
+        if (!updater.canInstall(app)) {
+            update = UpdateState.NeedPermission(found)
+            return
+        }
+        update = UpdateState.Downloading(0)
+        viewModelScope.launch {
+            try {
+                var lastPercent = -1
+                updater.install(app, found) { fraction ->
+                    val percent = (fraction * 100).toInt().coerceIn(0, 100)
+                    if (percent != lastPercent) {
+                        lastPercent = percent
+                        update = UpdateState.Downloading(percent)
+                    }
+                }
+                update = UpdateState.Installing
+            } catch (e: Exception) {
+                update = UpdateState.Problem(
+                    "The update couldn't be downloaded. Please check the internet and try again.",
+                    found,
+                )
+            }
+        }
+    }
+
+    fun openInstallPermission() = updater.openInstallPermissionSettings(getApplication<Application>())
+
+    /** "Not now": ask again next time the app is started. */
+    fun updateLater() {
+        update = UpdateState.Idle
     }
 
     fun signIn(newLogin: Login) {
@@ -194,6 +269,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
 
     fun backToGuide() {
         screen = Screen.Guide
+        checkForUpdate()
     }
 
     companion object {

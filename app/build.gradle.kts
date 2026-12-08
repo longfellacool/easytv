@@ -12,8 +12,28 @@ android {
         applicationId = "app.easytv"
         minSdk = 23
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        // Every online build gets the next number, so the app can tell when a newer one exists.
+        val build = providers.environmentVariable("BUILD_NUMBER").orNull?.toIntOrNull() ?: 1
+        versionCode = build
+        versionName = "1.$build"
+        // Where the app looks for updates: the GitHub repository this was built from.
+        val repo = providers.environmentVariable("GITHUB_REPOSITORY").orNull ?: "longfellacool/easytv"
+        buildConfigField("String", "UPDATE_REPO", "\"$repo\"")
+    }
+
+    signingConfigs {
+        // The permanent key. Android only accepts an update signed with the same key as the
+        // installed app, so every build must use this one. Provided by GitHub secrets.
+        create("release") {
+            val path = providers.environmentVariable("KEYSTORE_PATH").orNull
+            if (path != null) {
+                storeFile = file(path)
+                storeType = "PKCS12"
+                storePassword = providers.environmentVariable("KEYSTORE_PASSWORD").orNull
+                keyAlias = "easytv"
+                keyPassword = providers.environmentVariable("KEYSTORE_PASSWORD").orNull
+            }
+        }
     }
 
     buildTypes {
@@ -21,9 +41,12 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Signed with the debug key so the APK installs without extra setup.
-            // Set up your own keystore before sharing it widely.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (providers.environmentVariable("KEYSTORE_PATH").orNull != null) {
+                signingConfigs.getByName("release")
+            } else {
+                // No permanent key available (e.g. building on your own computer).
+                signingConfigs.getByName("debug")
+            }
         }
     }
 
@@ -32,7 +55,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
 }
 
 dependencies {
