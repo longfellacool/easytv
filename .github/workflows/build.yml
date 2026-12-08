@@ -1,0 +1,44 @@
+# Builds the Easy TV app on GitHub's computers, so no Android Studio is needed.
+# Each time files change (or you press "Run workflow"), a fresh APK is published
+# on the repository's Releases page under "latest".
+name: Build Easy TV
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build the APK
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-configuration-cache --stacktrace
+          cp app/build/outputs/apk/release/app-release.apk EasyTV.apk
+
+      - name: Keep a copy with this run
+        uses: actions/upload-artifact@v4
+        with:
+          name: EasyTV-apk
+          path: EasyTV.apk
+
+      - name: Publish it as the "latest" download
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Easy TV (latest build)
+          make_latest: true
+          files: EasyTV.apk
