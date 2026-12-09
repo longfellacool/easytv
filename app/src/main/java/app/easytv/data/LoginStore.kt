@@ -87,6 +87,13 @@ class LoginStore(context: Context) {
 
     fun signOut() = prefs.edit().clear().apply()
 
+    // ---- Per-provider choices: favourite channels and hidden channel groups ----
+
+    fun favourites(providerId: String): Set<String> = prefs.getStringSet("fav_$providerId", emptySet()).orEmpty().toSet()
+    fun setFavourites(providerId: String, ids: Set<String>) = prefs.edit().putStringSet("fav_$providerId", ids).apply()
+    fun hiddenGroups(providerId: String): Set<String> = prefs.getStringSet("hidden_$providerId", emptySet()).orEmpty().toSet()
+    fun setHiddenGroups(providerId: String, ids: Set<String>) = prefs.edit().putStringSet("hidden_$providerId", ids).apply()
+
     var lastChannelId: String?
         get() = prefs.getString(KEY_LAST_CHANNEL, null)
         set(value) = prefs.edit().putString(KEY_LAST_CHANNEL, value).apply()

@@ -364,6 +364,25 @@ private fun ChannelsSection(vm: TvViewModel) {
             Text("Refresh channels and TV guide now")
         }
     }
+
+    // Groups hidden from Live TV (hold OK on a group for 3 seconds to hide one).
+    Spacer(Modifier.height(20.dp))
+    Text("Hidden channel groups", style = MaterialTheme.typography.titleLarge)
+    Spacer(Modifier.height(6.dp))
+    val hidden = vm.categories.filter { it.id in vm.hiddenCategoryIds }
+    if (hidden.isEmpty()) {
+        Text(
+            "None. To hide a group, hold OK on it for 3 seconds in Live TV.",
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    hidden.forEach { group ->
+        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(group.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            OutlinedButton(onClick = { vm.unhideCategory(group.id) }) { Text("Show again") }
+        }
+    }
 }
 
 // ---- Stremio add-ons ----------------------------------------------------------------------------

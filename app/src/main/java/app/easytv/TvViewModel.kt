@@ -122,9 +122,16 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         private set
 
     // ---- Guide ----
-    /** The provider's channel groups (not including "All channels"). */
+    /** The provider's channel groups (not including "All channels"), hidden ones included. */
     var categories by mutableStateOf<List<Category>>(emptyList())
         private set
+    /** Favourite channel ids and hidden group ids, for the provider in use. */
+    var favouriteIds by mutableStateOf<Set<String>>(emptySet())
+        private set
+    var hiddenCategoryIds by mutableStateOf<Set<String>>(emptySet())
+        private set
+    /** The groups shown in the Live TV list (hidden ones left out). */
+    val visibleCategories: List<Category> get() = categories.filter { it.id !in hiddenCategoryIds }
     private var allChannels: List<Channel> = emptyList()
     var selectedCategoryId by mutableStateOf<String>(ALL)
         private set
@@ -383,8 +390,14 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         allChannels = channels
         val used = channels.mapNotNull { it.categoryId }.toSet()
         categories = cats.filter { it.id in used }
+        store.active()?.id?.let { pid ->
+            favouriteIds = store.favourites(pid)
+            hiddenCategoryIds = store.hiddenGroups(pid)
+        }
         val remembered = store.lastCategoryId ?: selectedCategoryId
-        showCategory(if (remembered == ALL || categories.any { it.id == remembered }) remembered else ALL)
+        showCategory(
+            if (remembered == ALL || remembered == FAVOURITES || visibleCategories.any { it.id == remembered }) remembered else ALL,
+        )
         programmes.clear()
         programmesLoadedAt.clear()
         guideVersion++
@@ -446,7 +459,37 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
     fun showCategory(id: String) {
         selectedCategoryId = id
         store.lastCategoryId = id
-        channelsShown = if (id == ALL) allChannels else allChannels.filter { it.categoryId == id }
+        channelsShown = when (id) {
+            // "All channels" leaves out the groups the viewer hid.
+            ALL -> allChannels.filter { it.categoryId == null || it.categoryId !in hiddenCategoryIds }
+            FAVOURITES -> allChannels.filter { it.id in favouriteIds }
+            else -> allChannels.filter { it.categoryId == id }
+        }
+    }
+
+    // ==== Favourites and hidden groups ==========================================================
+
+    fun isFavourite(channel: Channel) = channel.id in favouriteIds
+
+    fun toggleFavourite(channel: Channel) {
+        val pid = store.active()?.id ?: return
+        favouriteIds = if (channel.id in favouriteIds) favouriteIds - channel.id else favouriteIds + channel.id
+        store.setFavourites(pid, favouriteIds)
+        if (selectedCategoryId == FAVOURITES) showCategory(FAVOURITES)
+    }
+
+    fun hideCategory(id: String) {
+        val pid = store.active()?.id ?: return
+        hiddenCategoryIds = hiddenCategoryIds + id
+        store.setHiddenGroups(pid, hiddenCategoryIds)
+        showCategory(if (selectedCategoryId == id) ALL else selectedCategoryId)
+    }
+
+    fun unhideCategory(id: String) {
+        val pid = store.active()?.id ?: return
+        hiddenCategoryIds = hiddenCategoryIds - id
+        store.setHiddenGroups(pid, hiddenCategoryIds)
+        showCategory(selectedCategoryId)
     }
 
     /** Called by each visible guide row. Loads its schedule once per refresh. */
@@ -895,6 +938,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
 
     companion object {
         const val ALL = "__all__"
+        const val FAVOURITES = "__favourites__"
         const val SPORTS_ALL = "__all_games__"
         const val SPORTS_LIVE = "__live__"
         const val SPORTS_FIGHTS = "__fights__"

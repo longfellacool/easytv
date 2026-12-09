@@ -87,6 +87,7 @@ import app.easytv.AppMode
 import app.easytv.HomeTab
 import app.easytv.TvViewModel
 import app.easytv.data.AccountApi
+import app.easytv.data.Category
 import app.easytv.data.Channel
 import app.easytv.data.Programme
 import coil.compose.AsyncImage
@@ -104,6 +105,8 @@ import kotlinx.coroutines.delay
  */
 @Composable
 fun GuideScreen(vm: TvViewModel) {
+    var favouriteAsk by remember { mutableStateOf<Channel?>(null) }
+    var hideAsk by remember { mutableStateOf<Category?>(null) }
     val isTv = vm.appMode == AppMode.TV
     val now = rememberNow()
 
@@ -111,18 +114,45 @@ fun GuideScreen(vm: TvViewModel) {
         HomeMenu(HomeTab.GUIDE, onGuide = {}, onSports = vm::openSports, onMovies = vm::openMovies, onSettings = vm::openSettings)
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
             if (maxWidth < 600.dp) {
-                CompactGuide(vm, now)
+                CompactGuide(vm, now, onHoldChannel = { favouriteAsk = it })
             } else {
-                WideGuide(vm, isTv, now, onOpenSettings = vm::openSettings)
+                WideGuide(vm, isTv, now, onOpenSettings = vm::openSettings, onHoldChannel = { favouriteAsk = it }, onHoldGroup = { hideAsk = it })
             }
         }
+    }
+
+    favouriteAsk?.let { channel ->
+        val fav = vm.isFavourite(channel)
+        ChoiceDialog(
+            title = channel.name,
+            message = if (fav) "Remove this channel from your Favourites?" else "Add this channel to your Favourites?",
+            confirm = if (fav) "Remove from Favourites" else "★  Add to Favourites",
+            onConfirm = { vm.toggleFavourite(channel); favouriteAsk = null },
+            onDismiss = { favouriteAsk = null },
+        )
+    }
+    hideAsk?.let { group ->
+        ChoiceDialog(
+            title = "Hide \"${group.name}\"?",
+            message = "This group and its channels will be removed from Live TV. You can show it again in Settings.",
+            confirm = "Hide",
+            onConfirm = { vm.hideCategory(group.id); hideAsk = null },
+            onDismiss = { hideAsk = null },
+        )
     }
 }
 
 // ---- Wide (TV / tablet) layout ------------------------------------------------------------------
 
 @Composable
-private fun WideGuide(vm: TvViewModel, isTv: Boolean, now: Long, onOpenSettings: () -> Unit) {
+private fun WideGuide(
+    vm: TvViewModel,
+    isTv: Boolean,
+    now: Long,
+    onOpenSettings: () -> Unit,
+    onHoldChannel: (Channel) -> Unit,
+    onHoldGroup: (Category) -> Unit,
+) {
     var highlighted by remember { mutableStateOf<Channel?>(null) }
     var railExpanded by remember { mutableStateOf(true) }
     var railHasFocus by remember { mutableStateOf(false) }
@@ -157,6 +187,15 @@ private fun WideGuide(vm: TvViewModel, isTv: Boolean, now: Long, onOpenSettings:
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
+                item(key = "favourites") {
+                    val selected = vm.selectedCategoryId == TvViewModel.FAVOURITES
+                    RailEntry(
+                        label = "★  Favourites (${vm.favouriteIds.size})",
+                        selected = selected,
+                        onClick = { vm.showCategory(TvViewModel.FAVOURITES) },
+                        modifier = if (selected) Modifier.focusRequester(railFocus) else Modifier,
+                    )
+                }
                 item(key = "all") {
                     val selected = vm.selectedCategoryId == TvViewModel.ALL
                     RailEntry(
@@ -166,13 +205,22 @@ private fun WideGuide(vm: TvViewModel, isTv: Boolean, now: Long, onOpenSettings:
                         modifier = if (selected) Modifier.focusRequester(railFocus) else Modifier,
                     )
                 }
-                items(vm.categories, key = { it.id }) { group ->
+                items(vm.visibleCategories, key = { it.id }) { group ->
                     val selected = vm.selectedCategoryId == group.id
                     RailEntry(
                         label = group.name,
                         selected = selected,
                         onClick = { vm.showCategory(group.id) },
+                        onHold = { onHoldGroup(group) },
                         modifier = if (selected) Modifier.focusRequester(railFocus) else Modifier,
+                    )
+                }
+                item(key = "hold-hint") {
+                    Text(
+                        "Hold OK on a group for 3 seconds to hide it.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                     )
                 }
                 item(key = "settings") {
@@ -187,7 +235,11 @@ private fun WideGuide(vm: TvViewModel, isTv: Boolean, now: Long, onOpenSettings:
             val rows = vm.channelsShown
             if (rows.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("No channels in this group", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        if (vm.selectedCategoryId == TvViewModel.FAVOURITES) "No favourites yet. Hold OK on a channel for 3 seconds to add it."
+                        else "No channels in this group",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
                 return@Column
             }
@@ -206,6 +258,7 @@ private fun WideGuide(vm: TvViewModel, isTv: Boolean, now: Long, onOpenSettings:
                 nowMillis = now,
                 selected = highlighted,
                 onSelectRow = vm::watch,
+                onHoldRow = onHoldChannel,
                 onFocusRow = {
                     highlighted = it
                     railExpanded = false
@@ -226,7 +279,13 @@ private fun WideGuide(vm: TvViewModel, isTv: Boolean, now: Long, onOpenSettings:
 }
 
 @Composable
-private fun RailEntry(label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun RailEntry(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    onHold: (() -> Unit)? = null,
+) {
     var focused by remember { mutableStateOf(false) }
     Text(
         text = label,
@@ -250,7 +309,7 @@ private fun RailEntry(label: String, selected: Boolean, onClick: () -> Unit, mod
                 },
             )
             .onFocusChanged { focused = it.isFocused }
-            .clickable(onClick = onClick)
+            .then(if (onHold != null) Modifier.clickOrHold(onClick, onHold) else Modifier.clickable(onClick = onClick))
             .padding(horizontal = 12.dp, vertical = 10.dp),
     )
 }
@@ -413,6 +472,11 @@ private fun GuidePreview(
             info?.next?.let { next ->
                 Spacer(Modifier.weight(1f))
                 Text(
+                    "Hold OK for 3 seconds to add to Favourites",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Text(
                     "Next  ${time(next.startMillis)}  ${next.title}",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
@@ -433,6 +497,7 @@ private fun GuideGrid(
     nowMillis: Long,
     selected: Channel?,
     onSelectRow: (Channel) -> Unit,
+    onHoldRow: (Channel) -> Unit,
     onFocusRow: (Channel) -> Unit,
     onExitLeft: () -> Boolean,
     modifier: Modifier = Modifier,
@@ -473,6 +538,8 @@ private fun GuideGrid(
                     isSelected = channel.id == selected?.id,
                     focusRequester = if (index == focusIndex) returnFocus else null,
                     onSelect = { onSelectRow(channel) },
+                    onHold = { onHoldRow(channel) },
+                    isFavourite = vm.isFavourite(channel),
                     onFocus = { onFocusRow(channel) },
                     onExitLeft = onExitLeft,
                 )
@@ -513,6 +580,8 @@ private fun GuideRow(
     isSelected: Boolean,
     focusRequester: FocusRequester?,
     onSelect: () -> Unit,
+    onHold: () -> Unit,
+    isFavourite: Boolean,
     onFocus: () -> Unit,
     onExitLeft: () -> Boolean,
 ) {
@@ -544,7 +613,7 @@ private fun GuideRow(
                     focused = it.isFocused
                     if (it.isFocused) onFocus()
                 }
-                .clickable(onClick = onSelect)
+                .clickOrHold(onClick = onSelect, onHold = onHold)
                 .padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -568,6 +637,7 @@ private fun GuideRow(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
+            if (isFavourite) Text("★", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleMedium)
         }
 
         Spacer(Modifier.width(3.dp))
@@ -613,6 +683,7 @@ private fun GuideRow(
                         isNow = isNow,
                         progress = if (isNow) progressOf(programme, nowMillis) else 0f,
                         onClick = onSelect,
+                        onHold = onHold,
                     )
                     cursor = programme.endMillis
                 }
@@ -622,7 +693,7 @@ private fun GuideRow(
 }
 
 @Composable
-private fun ProgrammeBlock(title: String, width: Dp, isNow: Boolean, progress: Float, onClick: () -> Unit) {
+private fun ProgrammeBlock(title: String, width: Dp, isNow: Boolean, progress: Float, onClick: () -> Unit, onHold: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     Box(
         Modifier
@@ -645,7 +716,7 @@ private fun ProgrammeBlock(title: String, width: Dp, isNow: Boolean, progress: F
                 ) else Modifier,
             )
             .onFocusChanged { focused = it.isFocused }
-            .clickable(onClick = onClick),
+            .clickOrHold(onClick = onClick, onHold = onHold),
     ) {
         Text(
             title,
@@ -675,7 +746,7 @@ private fun ProgrammeBlock(title: String, width: Dp, isNow: Boolean, progress: F
 // ---- Compact (phone) layout: OpenTV's chips + channel list --------------------------------------
 
 @Composable
-private fun CompactGuide(vm: TvViewModel, now: Long) {
+private fun CompactGuide(vm: TvViewModel, now: Long, onHoldChannel: (Channel) -> Unit) {
     val time = rememberTimeFormatter()
     Column(Modifier.fillMaxSize()) {
         LazyRow(
@@ -685,12 +756,19 @@ private fun CompactGuide(vm: TvViewModel, now: Long) {
         ) {
             item {
                 FilterChip(
+                    selected = vm.selectedCategoryId == TvViewModel.FAVOURITES,
+                    onClick = { vm.showCategory(TvViewModel.FAVOURITES) },
+                    label = { Text("★ Favourites") },
+                )
+            }
+            item {
+                FilterChip(
                     selected = vm.selectedCategoryId == TvViewModel.ALL,
                     onClick = { vm.showCategory(TvViewModel.ALL) },
                     label = { Text("All channels") },
                 )
             }
-            items(vm.categories, key = { it.id }) { group ->
+            items(vm.visibleCategories, key = { it.id }) { group ->
                 FilterChip(
                     selected = vm.selectedCategoryId == group.id,
                     onClick = { vm.showCategory(group.id) },
@@ -711,7 +789,7 @@ private fun CompactGuide(vm: TvViewModel, now: Long) {
                     Modifier
                         .fillMaxWidth()
                         .background(MaterialTheme.colorScheme.surface, CELL_SHAPE)
-                        .clickable { vm.watch(channel) }
+                        .clickOrHold(onClick = { vm.watch(channel) }, onHold = { onHoldChannel(channel) })
                         .padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {

@@ -44,6 +44,20 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.Date
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 
 /**
@@ -233,4 +247,86 @@ fun PauseWhenInBackground(player: androidx.media3.common.Player) {
         owner.lifecycle.addObserver(observer)
         onDispose { owner.lifecycle.removeObserver(observer) }
     }
+}
+
+/**
+ * OK / tap does [onClick]; holding OK on the remote (or a finger on the screen) for [holdMillis]
+ * does [onHold] instead, without waiting for the button to be let go. Use in place of
+ * `clickable`; the element is made focusable here.
+ */
+@Composable
+fun Modifier.clickOrHold(onClick: () -> Unit, onHold: () -> Unit, holdMillis: Long = 3_000): Modifier {
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val click by androidx.compose.runtime.rememberUpdatedState(onClick)
+    val hold by androidx.compose.runtime.rememberUpdatedState(onHold)
+    val pressed = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+    val held = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+    var timer by remember { androidx.compose.runtime.mutableStateOf<kotlinx.coroutines.Job?>(null) }
+
+    return this
+        .then(
+            Modifier.onPreviewKeyEvent { e ->
+                val select = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
+                if (!select) return@onPreviewKeyEvent false
+                when (e.type) {
+                    KeyEventType.KeyDown -> {
+                        // Key repeats arrive while the button is held; only the first one starts the timer.
+                        if (pressed.compareAndSet(false, true)) {
+                            held.set(false)
+                            timer = scope.launch {
+                                delay(holdMillis)
+                                held.set(true)
+                                hold()
+                            }
+                        }
+                        true
+                    }
+                    KeyEventType.KeyUp -> {
+                        timer?.cancel()
+                        val wasHeld = held.getAndSet(false)
+                        if (pressed.getAndSet(false) && !wasHeld) click()
+                        true
+                    }
+                    else -> false
+                }
+            },
+        )
+        .focusable()
+        .pointerInput(Unit) {
+            awaitEachGesture {
+                awaitFirstDown()
+                val up = withTimeoutOrNull(holdMillis) { waitForUpOrCancellation() }
+                if (up == null) {
+                    hold()
+                    waitForUpOrCancellation()
+                } else {
+                    click()
+                }
+            }
+        }
+}
+
+/** A plain yes / no question with the safe answer selected first. */
+@Composable
+fun ChoiceDialog(
+    title: String,
+    message: String,
+    confirm: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+    dismiss: String = "Cancel",
+) {
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { kotlinx.coroutines.android.awaitFrame(); runCatching { focus.requestFocus() } }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = { Text(message) },
+        confirmButton = {
+            androidx.compose.foundation.layout.Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
+                BigButton(confirm, onClick = onConfirm, modifier = Modifier.fillMaxWidth().focusRequester(focus))
+                BigButton(dismiss, onClick = onDismiss, modifier = Modifier.fillMaxWidth())
+            }
+        },
+    )
 }
