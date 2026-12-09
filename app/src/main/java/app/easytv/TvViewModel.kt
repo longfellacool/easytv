@@ -204,6 +204,8 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         val saved = login
         if (saved == null) screen = Screen.SignIn else loadChannels(saved, firstTime = false)
         checkForUpdate()
+        // Pre-installed add-ons (Cinemeta and Streaming Catalogs), fetched on first start.
+        viewModelScope.launch(Dispatchers.IO) { addonStore.installDefaults(AddonStore.DEFAULT_ADDONS) }
         viewModelScope.launch {
             addonStore.addons.collect { list ->
                 addons = list

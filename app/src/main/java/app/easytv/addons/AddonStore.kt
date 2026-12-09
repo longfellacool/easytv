@@ -53,6 +53,22 @@ class AddonStore(context: Context, private val client: StremioClient) {
         return updated
     }
 
+    /**
+     * Installs the add-ons that come with Easy TV, once each. One that installed is remembered,
+     * so if the viewer removes it later it stays removed; one that couldn't be reached (no
+     * internet yet) is tried again next time the app starts.
+     */
+    @Synchronized
+    fun installDefaults(urls: List<String>) {
+        val done = prefs.getStringSet(KEY_DEFAULTS_DONE, emptySet()).orEmpty().toMutableSet()
+        for (url in urls) {
+            if (url in done) continue
+            val alreadyThere = _addons.value.any { it.manifestUrl.equals(StremioClient.normaliseUrl(url), ignoreCase = true) }
+            if (alreadyThere || install(url).isSuccess) done += url
+        }
+        prefs.edit().putStringSet(KEY_DEFAULTS_DONE, done).apply()
+    }
+
     private fun savedEntries(): List<Pair<String, String>> {
         val raw = prefs.getString(KEY, null) ?: return emptyList()
         val array = runCatching { Json.parseToJsonElement(raw) as? JsonArray }.getOrNull() ?: return emptyList()
@@ -72,5 +88,16 @@ class AddonStore(context: Context, private val client: StremioClient) {
 
     private fun read(): List<Addon> = savedEntries().mapNotNull { (url, text) -> client.parseManifest(url, text) }
 
-    private companion object { const val KEY = "addons" }
+    companion object {
+        private const val KEY = "addons"
+        private const val KEY_DEFAULTS_DONE = "defaults_installed"
+
+        /** Add-ons that come with Easy TV. */
+        val DEFAULT_ADDONS = listOf(
+            // Cinemeta: Stremio's official movie and series listings.
+            "https://v3-cinemeta.strem.io/manifest.json",
+            // Streaming Catalogs: what's on Netflix, Disney+, Prime Video, Max and others (US).
+            "https://7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club/bmZ4LGRucCxhbXAsYXRwLGhibSxwbXAscGNwLGhsdSxkcGUsbmZrOjpVUzoxNzk2Nzg5MDE4NDIwOjA6MDpVUw%3D%3D/manifest.json",
+        )
+    }
 }
