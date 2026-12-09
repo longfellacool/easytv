@@ -1,47 +1,88 @@
 /*
- * Easy TV — a large-print IPTV player derived from OpenTV (https://github.com/opentvproject/opentv).
+ * Easy TV — derived from OpenTV (https://github.com/opentvproject/opentv).
  * Portions Copyright (C) 2026 The OpenTV Contributors.
  * Licensed under the GNU General Public License v3.0 or later.
  */
 package app.easytv.data
 
 import android.content.Context
+import java.util.UUID
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+
+/** One saved TV service: a name the viewer chose and how to sign in to it. */
+data class Provider(val id: String, val name: String, val login: Login)
 
 /**
- * Keeps the login on the device so the viewer only ever types it once. After that the app
- * opens straight to the TV guide every time.
- *
- * Stored in the app's private preferences, which other apps cannot read.
+ * Keeps the saved providers on the device, and which one is in use, so details are only
+ * typed once. Stored in the app's private preferences, which other apps cannot read.
  */
 class LoginStore(context: Context) {
     private val prefs = context.getSharedPreferences("easytv", Context.MODE_PRIVATE)
 
-    fun load(): Login? = when (prefs.getString(KEY_KIND, null)) {
-        KIND_ACCOUNT -> Login.Account(
-            server = prefs.getString(KEY_SERVER, "").orEmpty(),
-            username = prefs.getString(KEY_USER, "").orEmpty(),
-            password = prefs.getString(KEY_PASS, "").orEmpty(),
-        )
-        KIND_PLAYLIST -> Login.Playlist(prefs.getString(KEY_URL, "").orEmpty())
-        else -> null
+    init {
+        migrateSingleLogin()
     }
 
-    fun save(login: Login) {
-        prefs.edit().apply {
-            clear()
-            when (login) {
-                is Login.Account -> {
-                    putString(KEY_KIND, KIND_ACCOUNT)
-                    putString(KEY_SERVER, login.server)
-                    putString(KEY_USER, login.username)
-                    putString(KEY_PASS, login.password)
-                }
-                is Login.Playlist -> {
-                    putString(KEY_KIND, KIND_PLAYLIST)
-                    putString(KEY_URL, login.url)
-                }
+    // ---- Providers ----------------------------------------------------------------------------
+
+    fun providers(): List<Provider> {
+        val raw = prefs.getString(KEY_PROVIDERS, null) ?: return emptyList()
+        val array = runCatching { Json.parseToJsonElement(raw) as? JsonArray }.getOrNull() ?: return emptyList()
+        return array.mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            val id = o.text("id") ?: return@mapNotNull null
+            val login = when (o.text("kind")) {
+                KIND_PLAYLIST -> Login.Playlist(o.text("url").orEmpty())
+                else -> Login.Account(o.text("server").orEmpty(), o.text("username").orEmpty(), o.text("password").orEmpty())
             }
-        }.apply()
+            Provider(id, o.text("name") ?: "My provider", login)
+        }
+    }
+
+    fun active(): Provider? {
+        val all = providers()
+        val id = prefs.getString(KEY_ACTIVE, null)
+        return all.firstOrNull { it.id == id } ?: all.firstOrNull()
+    }
+
+    /** The login in use, or null if nothing has been set up yet. */
+    fun load(): Login? = active()?.login
+
+    /** Adds a new provider or replaces the one with the same id. */
+    fun upsert(provider: Provider) {
+        val list = providers().toMutableList()
+        val index = list.indexOfFirst { it.id == provider.id }
+        if (index >= 0) list[index] = provider else list += provider
+        write(list)
+    }
+
+    fun setActive(id: String) {
+        if (prefs.getString(KEY_ACTIVE, null) == id) return
+        prefs.edit()
+            .putString(KEY_ACTIVE, id)
+            .remove(KEY_LAST_CHANNEL)
+            .remove(KEY_LAST_CATEGORY)
+            .apply()
+    }
+
+    fun delete(id: String) {
+        val remaining = providers().filterNot { it.id == id }
+        write(remaining)
+        if (prefs.getString(KEY_ACTIVE, null) == id) {
+            remaining.firstOrNull()?.let { setActive(it.id) } ?: prefs.edit().remove(KEY_ACTIVE).apply()
+        }
+    }
+
+    /** First sign-in: saves the login as a provider and makes it the one in use. */
+    fun save(login: Login, name: String = defaultName(login)): Provider {
+        val provider = Provider(newId(), name, login)
+        upsert(provider)
+        setActive(provider.id)
+        return provider
     }
 
     fun signOut() = prefs.edit().clear().apply()
@@ -54,15 +95,65 @@ class LoginStore(context: Context) {
         get() = prefs.getString(KEY_LAST_CATEGORY, null)
         set(value) = prefs.edit().putString(KEY_LAST_CATEGORY, value).apply()
 
-    private companion object {
-        const val KEY_KIND = "kind"
-        const val KIND_ACCOUNT = "account"
-        const val KIND_PLAYLIST = "playlist"
-        const val KEY_SERVER = "server"
-        const val KEY_USER = "username"
-        const val KEY_PASS = "password"
-        const val KEY_URL = "url"
-        const val KEY_LAST_CHANNEL = "last_channel"
-        const val KEY_LAST_CATEGORY = "last_category"
+    // ---- Plumbing -----------------------------------------------------------------------------
+
+    private fun write(list: List<Provider>) {
+        val array = JsonArray(
+            list.map { p ->
+                val fields = mutableMapOf<String, kotlinx.serialization.json.JsonElement>(
+                    "id" to JsonPrimitive(p.id),
+                    "name" to JsonPrimitive(p.name),
+                )
+                when (val l = p.login) {
+                    is Login.Account -> {
+                        fields["kind"] = JsonPrimitive(KIND_ACCOUNT)
+                        fields["server"] = JsonPrimitive(l.server)
+                        fields["username"] = JsonPrimitive(l.username)
+                        fields["password"] = JsonPrimitive(l.password)
+                    }
+                    is Login.Playlist -> {
+                        fields["kind"] = JsonPrimitive(KIND_PLAYLIST)
+                        fields["url"] = JsonPrimitive(l.url)
+                    }
+                }
+                JsonObject(fields)
+            },
+        )
+        prefs.edit().putString(KEY_PROVIDERS, array.toString()).apply()
+    }
+
+    /** Versions before 1.4 kept a single login in separate keys; turn it into a provider. */
+    private fun migrateSingleLogin() {
+        if (prefs.contains(KEY_PROVIDERS)) return
+        val old = when (prefs.getString(OLD_KIND, null)) {
+            KIND_ACCOUNT -> Login.Account(
+                prefs.getString("server", "").orEmpty(),
+                prefs.getString("username", "").orEmpty(),
+                prefs.getString("password", "").orEmpty(),
+            )
+            KIND_PLAYLIST -> Login.Playlist(prefs.getString("url", "").orEmpty())
+            else -> return
+        }
+        val provider = Provider(newId(), defaultName(old), old)
+        write(listOf(provider))
+        prefs.edit()
+            .putString(KEY_ACTIVE, provider.id)
+            .remove(OLD_KIND).remove("server").remove("username").remove("password").remove("url")
+            .apply()
+    }
+
+    private fun JsonObject.text(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
+
+    companion object {
+        fun newId(): String = UUID.randomUUID().toString()
+        fun defaultName(login: Login) = if (login is Login.Playlist) "My playlist" else "My provider"
+
+        private const val KEY_PROVIDERS = "providers"
+        private const val KEY_ACTIVE = "active_provider"
+        private const val OLD_KIND = "kind"
+        private const val KIND_ACCOUNT = "account"
+        private const val KIND_PLAYLIST = "playlist"
+        private const val KEY_LAST_CHANNEL = "last_channel"
+        private const val KEY_LAST_CATEGORY = "last_category"
     }
 }

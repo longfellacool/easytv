@@ -22,6 +22,7 @@ import app.easytv.data.LoginStore
 import app.easytv.data.NowNext
 import app.easytv.data.PlaylistApi
 import app.easytv.data.Programme
+import app.easytv.data.Provider
 import app.easytv.ui.isTelevision
 import app.easytv.update.UpdateChecker
 import app.easytv.update.Updater
@@ -50,6 +51,7 @@ sealed interface Screen {
     /** Saved login exists but the channels could not be loaded (internet down, provider down). */
     data class CannotConnect(val message: String) : Screen
     data object Guide : Screen
+    data object Settings : Screen
     data class Watching(val channel: Channel) : Screen
 }
 
@@ -82,6 +84,12 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
     var testResult by mutableStateOf<String?>(null)
         private set
     var testError by mutableStateOf<String?>(null)
+        private set
+
+    // ---- Settings: saved providers ----
+    var providers by mutableStateOf(store.providers())
+        private set
+    var activeProviderId by mutableStateOf(store.active()?.id)
         private set
 
     // ---- Guide ----
@@ -179,9 +187,65 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         login?.let { loadChannels(it, firstTime = false) }
     }
 
+    private fun syncProviders() {
+        providers = store.providers()
+        activeProviderId = store.active()?.id
+    }
+
+    // ==== Settings ==============================================================================
+
+    fun openSettings() {
+        testResult = null
+        testError = null
+        screen = Screen.Settings
+    }
+
+    fun closeSettings() {
+        when {
+            store.active() == null -> screen = Screen.SignIn
+            allChannels.isNotEmpty() && login == store.load() -> screen = Screen.Guide
+            else -> retry()
+        }
+    }
+
+    /** Adds a provider (id == null) or saves changes to one. Reloads if it's the one in use. */
+    fun saveProvider(id: String?, name: String, newLogin: Login, useNow: Boolean) {
+        val provider = Provider(
+            id = id ?: LoginStore.newId(),
+            name = name.trim().ifBlank { LoginStore.defaultName(newLogin) },
+            login = newLogin,
+        )
+        store.upsert(provider)
+        val wasActive = provider.id == store.active()?.id
+        if (useNow) store.setActive(provider.id)
+        syncProviders()
+        if (useNow || (wasActive && login != newLogin)) {
+            login = provider.login
+            loadChannels(provider.login, firstTime = false)
+        }
+    }
+
+    fun switchProvider(id: String) {
+        val provider = store.providers().firstOrNull { it.id == id } ?: return
+        store.setActive(id)
+        syncProviders()
+        login = provider.login
+        loadChannels(provider.login, firstTime = false)
+    }
+
+    fun deleteProvider(id: String) {
+        val wasActive = id == store.active()?.id
+        store.delete(id)
+        syncProviders()
+        if (!wasActive) return
+        val next = store.active()
+        if (next == null) signOut() else switchProvider(next.id)
+    }
+
     fun signOut() {
         refreshLoop?.cancel()
         store.signOut()
+        syncProviders()
         login = null
         allChannels = emptyList()
         categories = emptyList()
@@ -201,7 +265,8 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 fetchAndApply(target)
-                if (firstTime) store.save(target)
+                if (firstTime && store.providers().none { it.login == target }) store.save(target)
+                syncProviders()
                 login = target
                 screen = Screen.Guide
                 startRefreshLoop()
@@ -267,7 +332,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Called when the app comes back to the screen: catches up if it slept through a refresh. */
     fun refreshIfStale() {
-        if (login != null && lastRefresh > 0 && System.currentTimeMillis() - lastRefresh >= REFRESH_EVERY_MS) {
+        if (screen !is Screen.Settings && login != null && lastRefresh > 0 && System.currentTimeMillis() - lastRefresh >= REFRESH_EVERY_MS) {
             refreshNow()
             startRefreshLoop()
         }

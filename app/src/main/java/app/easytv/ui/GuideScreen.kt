@@ -38,7 +38,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
@@ -95,7 +95,7 @@ import kotlinx.coroutines.delay
  * The TV guide, laid out like OpenTV's Live TV screen:
  *  - a "Live TV" rail of channel groups on the left, which slides shut while you browse the
  *    guide and comes back when you press LEFT from the channel column;
- *  - a preview pane on top: the highlighted channel playing muted in a 16:9 card, with its
+ *  - a preview pane on top: the highlighted channel playing (with sound) in a 16:9 card, with its
  *    now / next details beside it;
  *  - the programme grid: channels down the left, a time-line to the right, each programme a
  *    block as wide as its duration.
@@ -104,42 +104,21 @@ import kotlinx.coroutines.delay
 @Composable
 fun GuideScreen(vm: TvViewModel) {
     val isTv = vm.appMode == AppMode.TV
-    var askChangeProvider by remember { mutableStateOf(false) }
     val now = rememberNow()
-
-    // Back from the guide returns to the channel that was playing, as in OpenTV.
-    val lastChannel = remember(vm.channelsShown, vm.lastChannelId) {
-        vm.channelsShown.firstOrNull { it.id == vm.lastChannelId }
-    }
-    BackHandler(enabled = lastChannel != null && !askChangeProvider) { lastChannel?.let(vm::watch) }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         if (maxWidth < 600.dp) {
             CompactGuide(vm, now)
         } else {
-            WideGuide(vm, isTv, now, onChangeProvider = { askChangeProvider = true })
+            WideGuide(vm, isTv, now, onOpenSettings = vm::openSettings)
         }
-    }
-
-    if (askChangeProvider) {
-        AlertDialog(
-            onDismissRequest = { askChangeProvider = false },
-            title = { Text("Change provider?") },
-            text = { Text("This signs out of your current TV service. You'll need its details to sign in again.") },
-            confirmButton = {
-                TextButton(onClick = { askChangeProvider = false; vm.signOut() }) { Text("Change provider") }
-            },
-            dismissButton = {
-                TextButton(onClick = { askChangeProvider = false }) { Text("Cancel") }
-            },
-        )
     }
 }
 
 // ---- Wide (TV / tablet) layout ------------------------------------------------------------------
 
 @Composable
-private fun WideGuide(vm: TvViewModel, isTv: Boolean, now: Long, onChangeProvider: () -> Unit) {
+private fun WideGuide(vm: TvViewModel, isTv: Boolean, now: Long, onOpenSettings: () -> Unit) {
     var highlighted by remember { mutableStateOf<Channel?>(null) }
     var railExpanded by remember { mutableStateOf(true) }
     var railHasFocus by remember { mutableStateOf(false) }
@@ -192,6 +171,10 @@ private fun WideGuide(vm: TvViewModel, isTv: Boolean, now: Long, onChangeProvide
                         modifier = if (selected) Modifier.focusRequester(railFocus) else Modifier,
                     )
                 }
+                item(key = "settings") {
+                    Spacer(Modifier.height(16.dp))
+                    RailEntry(label = "⚙  Settings", selected = false, onClick = onOpenSettings)
+                }
             }
         }
 
@@ -211,7 +194,7 @@ private fun WideGuide(vm: TvViewModel, isTv: Boolean, now: Long, onChangeProvide
                 refreshing = vm.refreshing,
                 onWatch = { highlighted?.let(vm::watch) },
                 onRefresh = vm::refreshNow,
-                onAddSource = onChangeProvider,
+                onAddSource = onOpenSettings,
             )
             GuideGrid(
                 vm = vm,
@@ -283,13 +266,14 @@ private fun GuidePreview(
 ) {
     val context = LocalContext.current
     val time = rememberTimeFormatter()
-    // One muted player for the highlighted channel, started once the highlight settles so
+    // One player (with sound) for the highlighted channel, started once the highlight settles so
     // scrolling past channels doesn't open a stream for each. Released when the guide closes,
     // before full-screen playback starts, so there's never more than one stream at a time.
     val previewPlayer = remember {
-        ExoPlayer.Builder(context).build().apply { volume = 0f; playWhenReady = true }
+        ExoPlayer.Builder(context).build().apply { volume = 1f; playWhenReady = true }
     }
     DisposableEffect(Unit) { onDispose { previewPlayer.release() } }
+    PauseWhenInBackground(previewPlayer)
     LaunchedEffect(channel?.id) {
         previewPlayer.stop()
         val target = channel ?: return@LaunchedEffect
@@ -367,7 +351,7 @@ private fun GuidePreview(
                 } else {
                     IconButton(onClick = onRefresh) { Icon(Icons.Default.Refresh, contentDescription = "Refresh") }
                 }
-                IconButton(onClick = onAddSource) { Icon(Icons.Default.Add, contentDescription = "Change provider") }
+                IconButton(onClick = onAddSource) { Icon(Icons.Default.Settings, contentDescription = "Settings") }
             }
 
             if (channel == null) {
@@ -709,6 +693,7 @@ private fun CompactGuide(vm: TvViewModel, now: Long) {
                     label = { Text(group.name) },
                 )
             }
+            item { FilterChip(selected = false, onClick = vm::openSettings, label = { Text("⚙ Settings") }) }
         }
         LazyColumn(
             Modifier.weight(1f).padding(horizontal = 8.dp),

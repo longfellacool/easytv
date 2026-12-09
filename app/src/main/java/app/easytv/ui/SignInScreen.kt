@@ -255,7 +255,7 @@ private fun ModeSelector(mode: AppMode, onSelect: (AppMode) -> Unit, modifier: M
 
 /** A trailing "paste" button for a field: a long server address is miserable to type on a remote. */
 @Composable
-private fun PasteButton(onPaste: (String) -> Unit) {
+internal fun PasteButton(onPaste: (String) -> Unit) {
     val context = LocalContext.current
     IconButton(
         onClick = {

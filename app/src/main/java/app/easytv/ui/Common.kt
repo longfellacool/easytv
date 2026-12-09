@@ -46,37 +46,43 @@ import java.util.Date
 import kotlinx.coroutines.delay
 
 /**
- * OpenTV's palette (its default "Blue" dark theme): anchored near-black with one restrained
- * accent used only for focus and selection. Kept under the old names so the player and the
- * update box pick it up too.
+ * Bright, high-contrast colours: pure black background, white writing, and yellow for
+ * whatever is selected or highlighted. Kept under the old names so every screen uses them.
  */
 object EasyColors {
-    val Background = Color(0xFF07080C)
-    val Panel = Color(0xFF0D0F16)
-    val PanelLight = Color(0xFF171A24)
-    val Text = Color(0xFFE8EAF0)
-    val SoftText = Color(0xFFA8AEC0)
-    val Focus = Color(0xFF7C93FF)
-    val OnFocus = Color(0xFF0A0C14)
-    val Problem = Color(0xFFFF6B6B)
-    val ProblemPanel = Color(0xFF2A1416)
+    val Background = Color(0xFF000000)
+    val Panel = Color(0xFF111111)
+    val PanelLight = Color(0xFF1F1F1F)
+    val Text = Color(0xFFFFFFFF)
+    val SoftText = Color(0xFFE6E6E6)
+    val Focus = Color(0xFFFFD60A)
+    val OnFocus = Color(0xFF000000)
+    val Problem = Color(0xFFFF8A80)
+    val ProblemPanel = Color(0xFF3A0E0A)
 }
 
 private val OpenTvDarkScheme = darkColorScheme(
-    primary = Color(0xFF7C93FF),
-    onPrimary = Color(0xFF0A0C14),
-    primaryContainer = Color(0xFF4B5DB8),
-    onPrimaryContainer = Color(0xFFE6EAFF),
-    secondary = Color(0xFF9AA3C0),
-    background = Color(0xFF07080C),
-    onBackground = Color(0xFFE8EAF0),
-    surface = Color(0xFF0D0F16),
-    onSurface = Color(0xFFE8EAF0),
-    surfaceVariant = Color(0xFF171A24),
-    onSurfaceVariant = Color(0xFFA8AEC0),
-    outline = Color(0xFF2A2F3D),
-    error = Color(0xFFFF6B6B),
-    onError = Color(0xFF1A0505),
+    primary = Color(0xFFFFD60A),            // yellow: focus, buttons, progress
+    onPrimary = Color(0xFF000000),
+    primaryContainer = Color(0xFF4A3F00),   // dark yellow: selected group / channel / "on now"
+    onPrimaryContainer = Color(0xFFFFEB80),
+    secondary = Color(0xFFFFE566),
+    onSecondary = Color(0xFF000000),
+    secondaryContainer = Color(0xFF4A3F00), // selected chips
+    onSecondaryContainer = Color(0xFFFFEB80),
+    background = Color(0xFF000000),
+    onBackground = Color(0xFFFFFFFF),
+    surface = Color(0xFF111111),
+    onSurface = Color(0xFFFFFFFF),
+    surfaceVariant = Color(0xFF1F1F1F),
+    onSurfaceVariant = Color(0xFFE6E6E6),
+    surfaceContainer = Color(0xFF161616),
+    surfaceContainerHigh = Color(0xFF1C1C1C),
+    surfaceContainerHighest = Color(0xFF242424),
+    outline = Color(0xFF8A8A8A),
+    outlineVariant = Color(0xFF3A3A3A),
+    error = Color(0xFFFF8A80),
+    onError = Color(0xFF000000),
 )
 
 /** OpenTV's type scale: bigger than Material's defaults, for reading from across a room. */
@@ -153,16 +159,16 @@ fun BigTile(
             .border(
                 width = if (focused) 2.dp else 1.dp,
                 color = when {
-                    focused -> EasyColors.Focus
+                    focused -> EasyColors.Text
                     selected -> EasyColors.Focus
-                    else -> Color(0xFF2A2F3D)
+                    else -> Color(0xFF3A3A3A)
                 },
                 shape = shape,
             )
             .background(
                 when {
                     focused -> EasyColors.Focus
-                    selected -> Color(0xFF4B5DB8)
+                    selected -> Color(0xFF4A3F00)
                     else -> EasyColors.PanelLight
                 },
                 shape,
@@ -199,4 +205,25 @@ fun rememberNow(): Long {
         }
     }
     return now
+}
+
+/**
+ * Pauses [player] while the app is off screen (Home pressed, TV switched to another input)
+ * and carries on when it comes back, so sound never keeps playing from the background.
+ */
+@Composable
+fun PauseWhenInBackground(player: androidx.media3.common.Player) {
+    @Suppress("DEPRECATION")
+    val owner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(owner, player) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            when (event) {
+                androidx.lifecycle.Lifecycle.Event.ON_STOP -> player.pause()
+                androidx.lifecycle.Lifecycle.Event.ON_START -> player.play()
+                else -> Unit
+            }
+        }
+        owner.lifecycle.addObserver(observer)
+        onDispose { owner.lifecycle.removeObserver(observer) }
+    }
 }

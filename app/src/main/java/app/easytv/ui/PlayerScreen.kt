@@ -99,6 +99,7 @@ fun PlayerScreen(channel: Channel, vm: TvViewModel) {
         ExoPlayer.Builder(context).build().apply { playWhenReady = true }
     }
     DisposableEffect(Unit) { onDispose { player.release() } }
+    PauseWhenInBackground(player)
 
     // A new channel: fresh retry count, and show its name like a real TV does.
     LaunchedEffect(channel.id) {
