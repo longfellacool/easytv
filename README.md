@@ -25,6 +25,10 @@ The sign-in screen and TV guide follow OpenTV's design (its dark "Blue" theme an
 - Back returns to the channel you were watching.
 - Phones get OpenTV's compact layout: group chips and a channel list.
 
+**Main menu:** **TV GUIDE** and **SPORTS HUB** tabs along the top, with the clock and ⚙ Settings.
+
+**Sports Hub:** today's games from ESPN's public scores feed, with live scores updating every minute. They cover the NFL, NBA, NHL, MLB, college football and basketball, WNBA, CFL, MLS and the big European soccer leagues. Leagues are on the left, and the ‹ › arrows move between days. Each game is matched to the channels in your playlist that show it: an event channel that names both teams, a guide listing at game time, a team's channel, or the broadcaster ESPN lists. Press OK on a game to pick a channel and watch. Ported from VesperTV's live-scores feature (GPL-3.0). It's an independent port, not affiliated with or endorsed by VesperTV.
+
 **Automatic refresh:** channels, groups and the guide reload every 3 hours. They also reload when the app is reopened after more than 3 hours. Whatever you're watching keeps playing.
 
 **Watching:** ▲/▼ change channel, OK shows the info banner, and Back returns to the guide.
@@ -71,6 +75,7 @@ app/src/main/java/app/easytv/
     LoginStore.kt        remembers the login, last channel and last group
   pairing/               phone sign-in: local web page, QR code (from OpenTV)
   update/                over-the-air updates from GitHub Releases
+  sports/                Sports Hub: ESPN scores, channel matching (ported from VesperTV)
   ui/
     Common.kt            colours, BigButton/BigTile, clock
     RemoteTextField.kt   remote-friendly text box        (from OpenTV)
@@ -80,6 +85,9 @@ app/src/main/java/app/easytv/
 ```
 
 ## Licence
+
+Sports Hub is ported from [VesperTV](https://github.com/NoXqc/VesperTV) (GPL-3.0). "VesperTV" and its logo are trademarks of NoXqc and aren't used by this app.
+
 
 OpenTV is licensed under GPL-3.0-or-later. Easy TV is derived from it, so it is GPL-3.0-or-later
 too (see `LICENSE`). If you share the app, you must also offer its source code.

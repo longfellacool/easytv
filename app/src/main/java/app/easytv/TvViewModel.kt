@@ -23,7 +23,15 @@ import app.easytv.data.NowNext
 import app.easytv.data.PlaylistApi
 import app.easytv.data.Programme
 import app.easytv.data.Provider
+import app.easytv.sports.ChannelMatch
+import app.easytv.sports.ChannelMatcher
+import app.easytv.sports.DefaultLeagues
+import app.easytv.sports.Game
+import app.easytv.sports.GameState
+import app.easytv.sports.SportsApi
 import app.easytv.ui.isTelevision
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import app.easytv.update.UpdateChecker
 import app.easytv.update.Updater
 import java.util.concurrent.TimeUnit
@@ -52,11 +60,15 @@ sealed interface Screen {
     data class CannotConnect(val message: String) : Screen
     data object Guide : Screen
     data object Settings : Screen
+    data object Sports : Screen
     data class Watching(val channel: Channel) : Screen
 }
 
 /** OpenTV's "Is this a TV or a phone/tablet?" question, asked on the sign-in screen. */
 enum class AppMode { TV, PHONE }
+
+/** The two parts of the main menu. */
+enum class HomeTab { GUIDE, SPORTS }
 
 class TvViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -118,6 +130,29 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
     private var refreshLoop: Job? = null
 
     val lastChannelId: String? get() = store.lastChannelId
+
+    // ---- Main menu and Sports Hub ----
+    var homeTab by mutableStateOf(HomeTab.GUIDE)
+        private set
+    private val sportsApi = SportsApi(http)
+    /** 0 = today, -1 = yesterday, 1 = tomorrow... */
+    var sportsDay by mutableStateOf(0)
+        private set
+    var sportsGames by mutableStateOf<List<Game>>(emptyList())
+        private set
+    var sportsLoading by mutableStateOf(false)
+        private set
+    var sportsError by mutableStateOf<String?>(null)
+        private set
+    var sportsUpdatedAt by mutableStateOf(0L)
+        private set
+    /** Rail selection: [SPORTS_LIVE], [SPORTS_ALL] or a league id. */
+    var sportsFilter by mutableStateOf(SPORTS_ALL)
+        private set
+    /** Channels in the playlist showing each game, keyed by [Game.key]. */
+    var sportsMatches by mutableStateOf<Map<String, List<ChannelMatch>>>(emptyMap())
+        private set
+    private var sportsPoll: Job? = null
 
     // ---- Over-the-air updates ----
     private val updateChecker = UpdateChecker(http)
@@ -203,7 +238,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
     fun closeSettings() {
         when {
             store.active() == null -> screen = Screen.SignIn
-            allChannels.isNotEmpty() && login == store.load() -> screen = Screen.Guide
+            allChannels.isNotEmpty() && login == store.load() -> goHome()
             else -> retry()
         }
     }
@@ -268,7 +303,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
                 if (firstTime && store.providers().none { it.login == target }) store.save(target)
                 syncProviders()
                 login = target
-                screen = Screen.Guide
+                goHome()
                 startRefreshLoop()
                 loadPlaylistGuideIfAny(target)
             } catch (e: FriendlyException) {
@@ -422,9 +457,86 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         watch(list[Math.floorMod(index + step, list.size)])
     }
 
+    /** Back from a channel: returns to whichever part of the menu it was opened from. */
     fun backToGuide() {
-        screen = Screen.Guide
+        goHome()
         checkForUpdate()
+    }
+
+    private fun goHome() {
+        if (homeTab == HomeTab.SPORTS) openSports() else openGuide()
+    }
+
+    // ==== Main menu: TV GUIDE / SPORTS HUB =====================================================
+
+    fun openGuide() {
+        homeTab = HomeTab.GUIDE
+        stopSportsPoll()
+        screen = Screen.Guide
+    }
+
+    fun openSports() {
+        homeTab = HomeTab.SPORTS
+        screen = Screen.Sports
+        startSportsPoll()
+    }
+
+    fun filterSports(filter: String) {
+        sportsFilter = filter
+    }
+
+    fun changeSportsDay(delta: Int) {
+        val day = (sportsDay + delta).coerceIn(-3, 7)
+        if (day == sportsDay) return
+        sportsDay = day
+        sportsGames = emptyList()
+        sportsMatches = emptyMap()
+        refreshSports()
+    }
+
+    /** Scores update every minute while the Sports Hub is on screen. */
+    private fun startSportsPoll() {
+        sportsPoll?.cancel()
+        sportsPoll = viewModelScope.launch {
+            while (true) {
+                loadSports()
+                delay(60_000)
+            }
+        }
+    }
+
+    private fun stopSportsPoll() {
+        sportsPoll?.cancel()
+        sportsPoll = null
+    }
+
+    fun refreshSports() {
+        if (screen == Screen.Sports) startSportsPoll() else viewModelScope.launch { loadSports() }
+    }
+
+    private suspend fun loadSports() {
+        sportsLoading = true
+        try {
+            val games = sportsApi.games(DefaultLeagues, sportsDay)
+            sportsGames = games
+            sportsError = null
+            sportsUpdatedAt = System.currentTimeMillis()
+            // Match games to channels off the main thread: big playlists have thousands of channels.
+            val channels = allChannels
+            val guideCache = HashMap(programmes)
+            val playlist = playlistGuide
+            sportsMatches = withContext(Dispatchers.Default) {
+                val matcher = ChannelMatcher(channels)
+                games.filter { it.state != GameState.POST || sportsDay < 0 }
+                    .associate { game ->
+                        game.key to matcher.match(game) { c -> guideCache[c.id] ?: c.guideId?.let { playlist[it] } }
+                    }
+            }
+        } catch (e: Exception) {
+            sportsError = "Couldn't load scores. Check the internet connection."
+        } finally {
+            sportsLoading = false
+        }
     }
 
     // ==== Updates ===============================================================================
@@ -477,6 +589,8 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
 
     companion object {
         const val ALL = "__all__"
+        const val SPORTS_ALL = "__all_games__"
+        const val SPORTS_LIVE = "__live__"
         private const val KEY_MODE = "app_mode"
         /** Channels and guide are reloaded this often. */
         val REFRESH_EVERY_MS = TimeUnit.HOURS.toMillis(3)

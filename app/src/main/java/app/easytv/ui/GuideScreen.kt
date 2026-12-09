@@ -84,6 +84,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import app.easytv.AppMode
+import app.easytv.HomeTab
 import app.easytv.TvViewModel
 import app.easytv.data.AccountApi
 import app.easytv.data.Channel
@@ -106,11 +107,14 @@ fun GuideScreen(vm: TvViewModel) {
     val isTv = vm.appMode == AppMode.TV
     val now = rememberNow()
 
-    BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        if (maxWidth < 600.dp) {
-            CompactGuide(vm, now)
-        } else {
-            WideGuide(vm, isTv, now, onOpenSettings = vm::openSettings)
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        HomeMenu(HomeTab.GUIDE, onGuide = {}, onSports = vm::openSports, onSettings = vm::openSettings)
+        BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
+            if (maxWidth < 600.dp) {
+                CompactGuide(vm, now)
+            } else {
+                WideGuide(vm, isTv, now, onOpenSettings = vm::openSettings)
+            }
         }
     }
 }

@@ -37,6 +37,7 @@ import app.easytv.ui.EasyTheme
 import app.easytv.ui.GuideScreen
 import app.easytv.ui.PlayerScreen
 import app.easytv.ui.SettingsScreen
+import app.easytv.ui.SportsHubScreen
 import app.easytv.ui.SignInScreen
 import app.easytv.ui.ExitOnDoubleBack
 import app.easytv.ui.UpdateDialog
@@ -74,16 +75,17 @@ class MainActivity : ComponentActivity() {
                         )
                         Screen.Guide -> GuideScreen(vm)
                         Screen.Settings -> SettingsScreen(vm)
+                        Screen.Sports -> SportsHubScreen(vm)
                         is Screen.Watching -> PlayerScreen(screen.channel, vm)
                     }
                     // Press Back twice on the main screens to be asked whether to close the app.
-                    val canExit = vm.screen == Screen.Guide || vm.screen == Screen.SignIn ||
+                    val canExit = vm.screen == Screen.Guide || vm.screen == Screen.Sports || vm.screen == Screen.SignIn ||
                         vm.screen is Screen.CannotConnect
                     ExitOnDoubleBack(enabled = canExit, onExit = { finish() })
 
                     // Update offers only appear on the guide (or the "can't connect" screen),
                     // never on top of a programme someone is watching.
-                    if (vm.screen == Screen.Guide || vm.screen is Screen.CannotConnect) UpdateDialog(vm)
+                    if (vm.screen == Screen.Guide || vm.screen == Screen.Sports || vm.screen is Screen.CannotConnect) UpdateDialog(vm)
                 }
             }
         }
