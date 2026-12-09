@@ -8,6 +8,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,17 +27,24 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,6 +56,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -64,15 +73,15 @@ import kotlinx.coroutines.android.awaitFrame
 const val CINEMETA_URL = "https://v3-cinemeta.strem.io/manifest.json"
 
 /**
- * Movies: rows of posters from the movie catalogs of your Stremio add-ons. Press OK on a movie
- * to see its details and the sources your add-ons have for it.
+ * Movies & TV: a search box, then rows of posters from your add-ons' movie and TV show lists.
+ * Press OK on a movie and it gets ready and plays by itself; a TV show opens its episodes.
  */
 @Composable
 fun MoviesScreen(vm: TvViewModel) {
     val rows = vm.movieRows
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         HomeMenu(HomeTab.MOVIES, onGuide = vm::openGuide, onSports = vm::openSports, onMovies = {}, onSettings = vm::openSettings)
-        if (rows.isEmpty()) {
+        if (rows.isEmpty() && vm.addons.isEmpty()) {
             NoAddons(vm)
         } else {
             val first = remember { FocusRequester() }
@@ -81,27 +90,100 @@ fun MoviesScreen(vm: TvViewModel) {
                 contentPadding = PaddingValues(bottom = 32.dp),
                 verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
-                items(rows, key = { it.key }) { row ->
-                    LaunchedEffect(row.key) { vm.ensureCatalog(row) }
-                    val items = vm.catalogItems[row.key]
-                    val isFirstRow = row.key == rows.first().key
-                    if (isFirstRow && !items.isNullOrEmpty() && !focusedOnce) {
-                        LaunchedEffect(Unit) { awaitFrame(); runCatching { first.requestFocus() }; focusedOnce = true }
+                item(key = "search") { SearchBar(vm) }
+                val movies = vm.searchMovies
+                val shows = vm.searchShows
+                if (vm.searching || movies != null || shows != null) {
+                    item(key = "search-results") { SearchResults(vm, movies, shows) }
+                } else {
+                    items(rows, key = { it.key }) { row ->
+                        LaunchedEffect(row.key) { vm.ensureCatalog(row) }
+                        val items = vm.catalogItems[row.key]
+                        val isFirstRow = row.key == rows.first().key
+                        if (isFirstRow && !items.isNullOrEmpty() && !focusedOnce) {
+                            LaunchedEffect(Unit) { awaitFrame(); runCatching { first.requestFocus() }; focusedOnce = true }
+                        }
+                        CatalogRow(
+                            title = "${row.catalog.name}  ·  ${if (row.catalog.type == "series") "TV shows" else "Movies"}  ·  ${row.addon.name}",
+                            items = items,
+                            firstFocus = if (isFirstRow) first else null,
+                            onOpen = vm::openMovie,
+                        )
                     }
-                    CatalogRow(row, items, firstFocus = if (isFirstRow) first else null, onOpen = vm::openMovie)
                 }
             }
         }
     }
 
-    vm.selectedMovie?.let { MovieDetails(vm, it) }
+    vm.selectedMovie?.let { TitlePage(vm, it) }
 }
 
 @Composable
-private fun CatalogRow(row: MovieRow, items: List<MetaItem>?, firstFocus: FocusRequester?, onOpen: (MetaItem) -> Unit) {
+private fun SearchBar(vm: TvViewModel) {
+    var text by rememberSaveable { mutableStateOf(vm.searchQuery) }
+    Row(
+        Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        RemoteTextField(
+            value = text,
+            onValueChange = { text = it },
+            label = { Text("Search movies and TV shows") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            modifier = Modifier.weight(1f),
+        )
+        Button(onClick = { vm.search(text) }, enabled = text.isNotBlank()) {
+            Icon(Icons.Filled.Search, contentDescription = null)
+            Spacer(Modifier.width(6.dp))
+            Text("Search")
+        }
+        if (vm.searchMovies != null || vm.searchShows != null || vm.searching) {
+            OutlinedButton(onClick = { text = ""; vm.clearSearch() }) { Text("Clear") }
+        }
+    }
+}
+
+@Composable
+private fun SearchResults(vm: TvViewModel, movies: List<MetaItem>?, shows: List<MetaItem>?) {
+    val first = remember { FocusRequester() }
+    val firstId = (movies.orEmpty() + shows.orEmpty()).firstOrNull()?.id
+    LaunchedEffect(firstId) { if (firstId != null) { awaitFrame(); runCatching { first.requestFocus() } } }
+    Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
+        if (vm.searching) {
+            Row(Modifier.padding(start = 24.dp), verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.width(12.dp))
+                Text("Searching for \"${vm.searchQuery}\"…", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        } else if (movies.isNullOrEmpty() && shows.isNullOrEmpty()) {
+            Text(
+                if (vm.addons.none { a -> a.catalogs.any { it.supportsSearch } }) "None of your add-ons can search. Cinemeta can — add it in Settings."
+                else "Nothing found for \"${vm.searchQuery}\".",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 24.dp),
+            )
+        }
+        if (!movies.isNullOrEmpty()) {
+            CatalogRow("Movies matching \"${vm.searchQuery}\"", movies, firstFocus = first, onOpen = vm::openMovie)
+        }
+        if (!shows.isNullOrEmpty()) {
+            CatalogRow(
+                "TV shows matching \"${vm.searchQuery}\"",
+                shows,
+                firstFocus = if (movies.isNullOrEmpty()) first else null,
+                onOpen = vm::openMovie,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CatalogRow(title: String, items: List<MetaItem>?, firstFocus: FocusRequester?, onOpen: (MetaItem) -> Unit) {
     Column {
         Text(
-            "${row.catalog.name}  ·  ${row.addon.name}",
+            title,
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold,
             modifier = Modifier.padding(start = 24.dp, top = 8.dp, bottom = 10.dp),
@@ -119,7 +201,7 @@ private fun CatalogRow(row: MovieRow, items: List<MetaItem>?, firstFocus: FocusR
                 contentPadding = PaddingValues(horizontal = 24.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                items(items, key = { it.id }) { item ->
+                items(items, key = { it.type + it.id }) { item ->
                     PosterCard(
                         item,
                         onClick = { onOpen(item) },
@@ -160,7 +242,11 @@ private fun PosterCard(item: MetaItem, onClick: () -> Unit, modifier: Modifier =
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        item.releaseInfo?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        Text(
+            listOfNotNull(if (item.isSeries) "TV show" else null, item.releaseInfo).joinToString(" · "),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
@@ -176,7 +262,7 @@ private fun NoAddons(vm: TvViewModel) {
         Text("No movie add-ons yet", style = MaterialTheme.typography.displaySmall)
         Spacer(Modifier.height(12.dp))
         Text(
-            "Movies come from Stremio add-ons. Add one in Settings by pasting its link, or from your phone with a QR code.",
+            "Movies and TV shows come from Stremio add-ons. Add one in Settings by pasting its link, or from your phone with a QR code.",
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
@@ -186,7 +272,7 @@ private fun NoAddons(vm: TvViewModel) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Button(onClick = vm::openSettings, modifier = Modifier.focusRequester(focus)) { Text("Open Settings") }
             OutlinedButton(onClick = { vm.installAddon(CINEMETA_URL) }, enabled = !vm.addonBusy) {
-                Text(if (vm.addonBusy) "Adding…" else "Add Cinemeta (free movie listings)")
+                Text(if (vm.addonBusy) "Adding…" else "Add Cinemeta (free listings)")
             }
         }
         vm.addonMessage?.let {
@@ -196,132 +282,135 @@ private fun NoAddons(vm: TvViewModel) {
     }
 }
 
-/** A movie's page: backdrop, poster, details, and the sources your add-ons found. */
+/**
+ * A movie's or TV show's page. Sources are never shown: a movie gets ready in the background and
+ * plays by itself; a TV show lists its seasons and episodes, and an episode plays the same way.
+ */
 @Composable
-private fun MovieDetails(vm: TvViewModel, movie: MetaItem) {
-    Dialog(
-        onDismissRequest = vm::closeMovie,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
+private fun TitlePage(vm: TvViewModel, title: MetaItem) {
+    Dialog(onDismissRequest = vm::closeMovie, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         BackHandler { vm.closeMovie() }
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-            AsyncImage(
-                model = movie.background,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
-            Box(
-                Modifier.fillMaxSize().background(
-                    Brush.horizontalGradient(listOf(Color(0xF2000000), Color(0xCC000000), Color(0x66000000))),
-                ),
-            )
+            AsyncImage(model = title.background, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Color(0xF2000000), Color(0xCC000000), Color(0x66000000)))))
             Row(Modifier.fillMaxSize().padding(40.dp), horizontalArrangement = Arrangement.spacedBy(32.dp)) {
                 AsyncImage(
-                    model = movie.poster,
-                    contentDescription = movie.name,
+                    model = title.poster,
+                    contentDescription = title.name,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.size(width = 220.dp, height = 330.dp).clip(RoundedCornerShape(12.dp)),
                 )
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                    Text(movie.name, style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
-                    val facts = listOfNotNull(movie.releaseInfo, movie.runtime, movie.rating?.let { "★ $it" }).joinToString("   ")
+                    Text(title.name, style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
+                    val facts = listOfNotNull(if (title.isSeries) "TV show" else null, title.releaseInfo, title.runtime, title.rating?.let { "★ $it" }).joinToString("   ")
                     if (facts.isNotBlank()) {
                         Spacer(Modifier.height(6.dp))
                         Text(facts, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
                     }
-                    if (movie.genres.isNotEmpty()) {
-                        Text(movie.genres.joinToString(" · "), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (title.genres.isNotEmpty()) {
+                        Text(title.genres.joinToString(" · "), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    movie.description?.let {
+                    title.description?.let {
                         Spacer(Modifier.height(14.dp))
-                        Text(it, style = MaterialTheme.typography.bodyLarge, maxLines = 6, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 760.dp))
+                        Text(it, style = MaterialTheme.typography.bodyLarge, maxLines = 5, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 760.dp))
                     }
                     Spacer(Modifier.height(24.dp))
-                    Text("Sources", style = MaterialTheme.typography.headlineSmall)
-                    Spacer(Modifier.height(10.dp))
-                    val all = vm.movieStreams
-                    val streams = all?.filter { it.playable }
-                    val torrents = all?.count { it.isTorrent } ?: 0
-                    vm.movieAutoStatus?.let { status ->
-                        val stopFocus = remember { FocusRequester() }
-                        LaunchedEffect(Unit) { awaitFrame(); runCatching { stopFocus.requestFocus() } }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
-                            Spacer(Modifier.width(12.dp))
-                            Text(status + " It will start playing by itself.", color = MaterialTheme.colorScheme.primary)
-                        }
-                        Spacer(Modifier.height(10.dp))
-                        OutlinedButton(onClick = vm::cancelAutoPlay, modifier = Modifier.focusRequester(stopFocus)) { Text("Let me choose") }
+                    PlayStatus(vm, showPlayButton = !title.isSeries)
+                    if (title.isSeries) {
                         Spacer(Modifier.height(16.dp))
+                        Episodes(vm, title)
                     }
-                    if (vm.movieAutoFailed) {
-                        Text(
-                            "None of the sources answered just now. You can still try one below.",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                }
+            }
+        }
+    }
+}
+
+/** "Getting it ready…", why nothing played, or a Play button — never a list of sources. */
+@Composable
+private fun PlayStatus(vm: TvViewModel, showPlayButton: Boolean) {
+    val status = vm.movieAutoStatus
+    val problem = vm.movieProblem
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(status == null, problem) {
+        if (status == null && (problem != null || showPlayButton)) { awaitFrame(); runCatching { focus.requestFocus() } }
+    }
+    when {
+        status != null -> Row(verticalAlignment = Alignment.CenterVertically) {
+            CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp)
+            Spacer(Modifier.width(14.dp))
+            Text("$status It will start playing by itself.", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+        }
+        problem != null -> Column {
+            Text(problem, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.widthIn(max = 760.dp))
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Button(onClick = vm::retryPlay, modifier = Modifier.focusRequester(focus)) { Text("Try again") }
+                OutlinedButton(onClick = vm::closeMovie) { Text("Back") }
+            }
+        }
+        showPlayButton -> Button(onClick = vm::retryPlay, modifier = Modifier.focusRequester(focus)) { Text("▶  Play") }
+    }
+}
+
+@Composable
+private fun Episodes(vm: TvViewModel, show: MetaItem) {
+    val episodes = show.episodes
+    if (episodes.isEmpty()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+            Spacer(Modifier.width(12.dp))
+            Text("Loading episodes…", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        return
+    }
+    val seasons = episodes.map { it.season }.distinct().sortedWith(compareBy<Int>({ it == 0 }, { it })) // specials last
+    var season by remember(show.id) { mutableIntStateOf(seasons.first()) }
+    val firstEpisode = remember { FocusRequester() }
+    LaunchedEffect(show.id) { if (vm.movieAutoStatus == null && vm.movieProblem == null) { awaitFrame(); runCatching { firstEpisode.requestFocus() } } }
+
+    Text("Seasons", style = MaterialTheme.typography.headlineSmall)
+    Spacer(Modifier.height(8.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+        seasons.forEach { s ->
+            FilterChip(selected = s == season, onClick = { season = s }, label = { Text(if (s == 0) "Specials" else "Season $s") })
+        }
+    }
+    Spacer(Modifier.height(14.dp))
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.widthIn(max = 820.dp)) {
+        episodes.filter { it.season == season }.forEachIndexed { i, ep ->
+            BigTile(
+                onClick = { vm.playEpisode(ep) },
+                modifier = Modifier.fillMaxWidth().then(if (i == 0) Modifier.focusRequester(firstEpisode) else Modifier),
+            ) { focused ->
+                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (ep.thumbnail != null) {
+                        AsyncImage(
+                            model = ep.thumbnail,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.size(width = 128.dp, height = 72.dp).clip(RoundedCornerShape(8.dp)),
                         )
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.width(14.dp))
                     }
-                    when {
-                        streams == null -> Row(verticalAlignment = Alignment.CenterVertically) {
-                            CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
-                            Spacer(Modifier.width(12.dp))
-                            Text("Asking your add-ons…", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        streams.isEmpty() -> {
-                            val back = remember { FocusRequester() }
-                            LaunchedEffect(Unit) { awaitFrame(); runCatching { back.requestFocus() } }
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "${ep.episode}.  ${ep.title}",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (focused) EasyColors.OnFocus else EasyColors.Text,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        val sub = listOfNotNull(ep.released, ep.overview).joinToString("  ·  ")
+                        if (sub.isNotBlank()) {
                             Text(
-                                when {
-                                    torrents > 0 ->
-                                        "Your add-ons found $torrents torrent source${if (torrents == 1) "" else "s"} for this movie, " +
-                                            "but Easy TV can't play torrents. You need an add-on that gives direct web (http) links."
-                                    vm.addons.none { it.resources.any { r -> r.name == "stream" } } ->
-                                        "None of your add-ons provides sources to play. Cinemeta and the streaming catalog only list " +
-                                            "movies — add an add-on that provides sources in Settings."
-                                    else -> "None of your add-ons has a source for this movie."
-                                },
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.widthIn(max = 760.dp),
+                                sub,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (focused) EasyColors.OnFocus else EasyColors.SoftText,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
                             )
-                            Spacer(Modifier.height(12.dp))
-                            OutlinedButton(onClick = vm::closeMovie, modifier = Modifier.focusRequester(back)) { Text("Back") }
-                        }
-                        else -> {
-                            val first = remember { FocusRequester() }
-                            LaunchedEffect(streams.size, vm.movieAutoStatus == null) {
-                                if (vm.movieAutoStatus == null) { awaitFrame(); runCatching { first.requestFocus() } }
-                            }
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.widthIn(max = 760.dp)) {
-                                streams.take(30).forEachIndexed { i, stream ->
-                                    BigTile(
-                                        onClick = { vm.playMovie(stream) },
-                                        modifier = Modifier.fillMaxWidth().then(if (i == 0) Modifier.focusRequester(first) else Modifier),
-                                    ) { focused ->
-                                        Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-                                            Text(
-                                                "▶  " + stream.title,
-                                                style = MaterialTheme.typography.titleMedium,
-                                                color = if (focused) EasyColors.OnFocus else EasyColors.Text,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                            Text(
-                                                stream.addonName,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = if (focused) EasyColors.OnFocus else EasyColors.SoftText,
-                                            )
-                                        }
-                                    }
-                                }
-                                if (torrents > 0) {
-                                    Text(
-                                        "$torrents torrent source${if (torrents == 1) "" else "s"} hidden — Easy TV can't play torrents.",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
                         }
                     }
                 }

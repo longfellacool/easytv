@@ -18,7 +18,15 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 
 /** One catalog an add-on offers ("Popular movies"). */
-data class AddonCatalog(val type: String, val id: String, val name: String, val needsInput: Boolean)
+data class AddonCatalog(
+    val type: String,
+    val id: String,
+    val name: String,
+    /** Needs typed input (a search box) before it lists anything. */
+    val needsInput: Boolean,
+    /** Can be searched by name. */
+    val supportsSearch: Boolean = false,
+)
 
 /** One resource an add-on serves: "catalog", "meta" or "stream", for some types / id prefixes. */
 data class AddonResource(val name: String, val types: List<String>?, val idPrefixes: List<String>?)
@@ -48,7 +56,18 @@ data class Addon(
     }
 }
 
-/** A title in a catalog. */
+/** One episode of a TV show. [id] is what add-ons are asked for sources with ("tt0903747:1:1"). */
+data class Episode(
+    val id: String,
+    val title: String,
+    val season: Int,
+    val episode: Int,
+    val released: String?,
+    val thumbnail: String?,
+    val overview: String?,
+)
+
+/** A title in a catalog: a movie, or a TV show ("series"). */
 data class MetaItem(
     val id: String,
     val type: String,
@@ -60,7 +79,11 @@ data class MetaItem(
     val rating: String?,
     val runtime: String?,
     val genres: List<String>,
-)
+    /** TV shows: every episode, when the full details have been loaded. */
+    val episodes: List<Episode> = emptyList(),
+) {
+    val isSeries: Boolean get() = type == "series"
+}
 
 /** A source for a title. Torrent sources are listed (to explain why there's nothing to play) but can't be played. */
 data class StreamOption(
@@ -96,14 +119,17 @@ class StremioClient(private val http: OkHttpClient) {
         val name = o.text("name") ?: return null
         val catalogs = (o["catalogs"] as? JsonArray).orEmpty().mapNotNull { el ->
             val c = el as? JsonObject ?: return@mapNotNull null
-            val needsInput = (c["extra"] as? JsonArray).orEmpty().any { x ->
-                ((x as? JsonObject)?.get("isRequired") as? JsonPrimitive)?.booleanOrNull == true
-            } || (c["extraRequired"] as? JsonArray)?.isNotEmpty() == true
+            val extras = (c["extra"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
+            val needsInput = extras.any { x -> (x["isRequired"] as? JsonPrimitive)?.booleanOrNull == true } ||
+                (c["extraRequired"] as? JsonArray)?.isNotEmpty() == true
+            val supportsSearch = extras.any { x -> x.text("name") == "search" } ||
+                (c["extraSupported"] as? JsonArray).orEmpty().any { (it as? JsonPrimitive)?.contentOrNull == "search" }
             AddonCatalog(
                 type = c.text("type") ?: return@mapNotNull null,
                 id = c.text("id") ?: return@mapNotNull null,
                 name = c.text("name") ?: c.text("id") ?: "",
                 needsInput = needsInput,
+                supportsSearch = supportsSearch,
             )
         }
         val resources = (o["resources"] as? JsonArray).orEmpty().mapNotNull { el ->
@@ -127,8 +153,9 @@ class StremioClient(private val http: OkHttpClient) {
         )
     }
 
-    fun catalog(addon: Addon, catalog: AddonCatalog): List<MetaItem> {
-        val o = getJson("${addon.base}/catalog/${catalog.type}/${enc(catalog.id)}.json") as? JsonObject ?: return emptyList()
+    fun catalog(addon: Addon, catalog: AddonCatalog, search: String? = null): List<MetaItem> {
+        val extra = if (search.isNullOrBlank()) "" else "/search=${enc(search.trim())}"
+        val o = getJson("${addon.base}/catalog/${catalog.type}/${enc(catalog.id)}$extra.json") as? JsonObject ?: return emptyList()
         return (o["metas"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.let(::parseMeta) }
     }
 
@@ -167,6 +194,20 @@ class StremioClient(private val http: OkHttpClient) {
             rating = m.text("imdbRating"),
             runtime = m.text("runtime"),
             genres = m.list("genres") ?: m.list("genre").orEmpty(),
+            episodes = (m["videos"] as? JsonArray).orEmpty().mapNotNull { v ->
+                val e = v as? JsonObject ?: return@mapNotNull null
+                val season = e.text("season")?.toIntOrNull() ?: return@mapNotNull null
+                val number = (e.text("episode") ?: e.text("number"))?.toIntOrNull() ?: return@mapNotNull null
+                Episode(
+                    id = e.text("id") ?: return@mapNotNull null,
+                    title = e.text("name") ?: e.text("title") ?: "Episode $number",
+                    season = season,
+                    episode = number,
+                    released = e.text("released")?.take(10),
+                    thumbnail = e.text("thumbnail"),
+                    overview = e.text("overview") ?: e.text("description"),
+                )
+            }.sortedWith(compareBy<Episode>({ it.season }, { it.episode })),
         )
     }
 

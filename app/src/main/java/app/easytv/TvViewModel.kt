@@ -193,16 +193,6 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var movieStreams by mutableStateOf<List<StreamOption>?>(null)
         private set
-    /** "Checking sources… 3 of 10" while a working source is being looked for; null otherwise. */
-    var movieAutoStatus by mutableStateOf<String?>(null)
-        private set
-    /** A short message on the player ("That source didn't play — trying the next one"). */
-    var movieNotice by mutableStateOf<String?>(null)
-        private set
-    private var autoPlayJob: Job? = null
-    /** Sources in the order they'll be tried, and how many have been tried this time. */
-    private var movieQueue: List<StreamOption> = emptyList()
-    private var movieAttempts = 0
 
     // ---- Over-the-air updates ----
     private val updateChecker = UpdateChecker(http)
@@ -529,7 +519,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    // ==== Movies (from Stremio add-ons) =========================================================
+    // ==== Movies & TV (from Stremio add-ons) ===================================================
 
     fun openMovies() {
         homeTab = HomeTab.MOVIES
@@ -537,9 +527,12 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         screen = Screen.Movies
     }
 
-    /** Every movie catalog the installed add-ons offer (ones that need typed input are left out). */
+    /** Every movie list, then every TV show list, the installed add-ons offer. */
     val movieRows: List<MovieRow>
-        get() = addons.flatMap { a -> a.catalogs.filter { it.type == "movie" && !it.needsInput }.map { MovieRow(a, it) } }
+        get() {
+            val rows = addons.flatMap { a -> a.catalogs.filter { !it.needsInput && (it.type == "movie" || it.type == "series") }.map { MovieRow(a, it) } }
+            return rows.filter { it.catalog.type == "movie" } + rows.filter { it.catalog.type == "series" }
+        }
 
     fun ensureCatalog(row: MovieRow) {
         if (catalogItems.containsKey(row.key) || !catalogLoading.add(row.key)) return
@@ -552,78 +545,141 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Opens a movie's page: fuller details from an add-on that has them, and playable sources from every add-on. */
+    // ---- Search ----
+
+    var searchQuery by mutableStateOf("")
+        private set
+    var searching by mutableStateOf(false)
+        private set
+    /** Search results, movies and TV shows, or null when not searching. */
+    var searchMovies by mutableStateOf<List<MetaItem>?>(null)
+        private set
+    var searchShows by mutableStateOf<List<MetaItem>?>(null)
+        private set
+    private var searchJob: Job? = null
+
+    /** Searches every add-on that can search, for movies and TV shows at once. */
+    fun search(query: String) {
+        val q = query.trim()
+        searchQuery = q
+        searchJob?.cancel()
+        if (q.isEmpty()) { clearSearch(); return }
+        searching = true
+        val current = addons
+        searchJob = viewModelScope.launch {
+            val results = withContext(Dispatchers.IO) {
+                current.flatMap { a -> a.catalogs.filter { it.supportsSearch && (it.type == "movie" || it.type == "series") }.map { a to it } }
+                    .map { (a, c) -> async { runCatching { stremio.catalog(a, c, q) }.getOrDefault(emptyList()) } }
+                    .awaitAll().flatten()
+                    .distinctBy { it.type + ":" + it.id }
+            }
+            searchMovies = results.filter { it.type == "movie" }
+            searchShows = results.filter { it.type == "series" }
+            searching = false
+        }
+    }
+
+    fun clearSearch() {
+        searchJob?.cancel()
+        searching = false
+        searchQuery = ""
+        searchMovies = null
+        searchShows = null
+    }
+
+    // ---- A title's page, and playing it ----
+
+    /** "Getting it ready…" while a source is being found in the background; null otherwise. */
+    var movieAutoStatus by mutableStateOf<String?>(null)
+        private set
+    /** Why nothing played (no sources, only torrents, nothing answered); null when fine. */
+    var movieProblem by mutableStateOf<String?>(null)
+        private set
+    /** A short message on the player ("That one didn't play — trying another…"). */
+    var movieNotice by mutableStateOf<String?>(null)
+        private set
+    private var autoPlayJob: Job? = null
+    /** Sources in the order they'll be tried for what's playing, and how many have been tried. */
+    private var movieQueue: List<StreamOption> = emptyList()
+    private var movieAttempts = 0
+    private var playingTitle = ""
+    /** What the last "play" was for, so "Try again" can repeat it. */
+    private var lastRequest: Triple<String, String, String>? = null
+
+    /** Opens a movie or TV show page. A movie starts getting ready to play straight away. */
     fun openMovie(item: MetaItem) {
         autoPlayJob?.cancel()
         movieAutoStatus = null
-        movieAutoFailed = false
+        movieProblem = null
         selectedMovie = item
         movieStreams = null
         val current = addons
         viewModelScope.launch {
             val details = withContext(Dispatchers.IO) {
                 current.filter { it.serves("meta", item.type, item.id) }.firstNotNullOfOrNull { a ->
-                    runCatching { stremio.meta(a, item.type, item.id) }.getOrNull()
+                    runCatching { stremio.meta(a, item.type, item.id) }.getOrNull()?.takeIf { !item.isSeries || it.episodes.isNotEmpty() }
                 }
             }
             if (details != null && selectedMovie?.id == item.id) {
-                selectedMovie = details.copy(poster = details.poster ?: item.poster)
+                selectedMovie = details.copy(poster = details.poster ?: item.poster, type = item.type)
             }
         }
-        viewModelScope.launch {
-            val streams = withContext(Dispatchers.IO) {
-                current.filter { it.serves("stream", item.type, item.id) }.map { a ->
-                    async { runCatching { stremio.streams(a, item.type, item.id) }.getOrDefault(emptyList()) }
-                }.awaitAll().flatten()
-            }
-            if (selectedMovie?.id == item.id) {
-                movieStreams = streams
-                autoPlay(streams)
-            }
-        }
+        if (!item.isSeries) play("movie", item.id, item.name)
+    }
+
+    /** Plays one episode of the open TV show. */
+    fun playEpisode(episode: app.easytv.addons.Episode) {
+        val show = selectedMovie?.name ?: ""
+        play("series", episode.id, "$show · S${episode.season} E${episode.episode} · ${episode.title}")
+    }
+
+    fun retryPlay() {
+        lastRequest?.let { (type, id, title) -> play(type, id, title) }
     }
 
     /**
-     * Checks the sources in order (best first) and plays the first one that answers. Several
-     * are checked at once so it's quick; the viewer can stop it and choose instead.
+     * Everything happens out of sight: ask every add-on for sources, put them in a sensible order,
+     * check which ones answer, and play the first that does.
      */
-    private fun autoPlay(streams: List<StreamOption>) {
-        val ranked = LinkChecker.rank(streams.filter { it.playable })
-        movieQueue = ranked
-        movieAttempts = 0
-        if (ranked.isEmpty()) return
+    private fun play(type: String, id: String, title: String) {
+        lastRequest = Triple(type, id, title)
         autoPlayJob?.cancel()
+        movieProblem = null
+        movieAutoStatus = "Getting it ready…"
+        val current = addons
         autoPlayJob = viewModelScope.launch {
+            val streams = withContext(Dispatchers.IO) {
+                current.filter { it.serves("stream", type, id) }.map { a ->
+                    async { runCatching { stremio.streams(a, type, id) }.getOrDefault(emptyList()) }
+                }.awaitAll().flatten()
+            }
+            movieStreams = streams
+            val ranked = LinkChecker.rank(streams.filter { it.playable })
+            movieQueue = ranked
+            movieAttempts = 0
+            playingTitle = title
+            if (ranked.isEmpty()) {
+                movieAutoStatus = null
+                val torrents = streams.count { it.isTorrent }
+                movieProblem = when {
+                    torrents > 0 -> "Only torrent sources were found, and Easy TV can't play torrents. An add-on with direct web links is needed."
+                    current.none { a -> a.resources.any { it.name == "stream" } } ->
+                        "Your add-ons only list titles; none of them provides something to play. Add an add-on that provides sources in Settings."
+                    else -> "Nothing to play was found for this one."
+                }
+                return@launch
+            }
             val first = findWorking(ranked, startAt = 0)
             movieAutoStatus = null
-            if (first != null) {
-                startMovie(first)
-            } else {
-                movieNotice = null
-                movieAutoStatus = null
-                movieAutoFailed = true
-            }
+            if (first != null) startMovie(first) else movieProblem = "None of the sources answered just now. Try again in a little while."
         }
     }
-
-    /** True when every source was checked and none answered. */
-    var movieAutoFailed by mutableStateOf(false)
-        private set
 
     private suspend fun findWorking(queue: List<StreamOption>, startAt: Int): StreamOption? = coroutineScope {
         val candidates = queue.drop(startAt).take(12)
         if (candidates.isEmpty()) return@coroutineScope null
         val gate = Semaphore(4)
-        var checked = 0
-        movieAutoStatus = "Finding a working source… 0 of ${candidates.size} checked"
-        val checks = candidates.map { s ->
-            async {
-                gate.withPermit { LinkChecker.works(http, s) }.also {
-                    checked++
-                    movieAutoStatus = "Finding a working source… $checked of ${candidates.size} checked"
-                }
-            }
-        }
+        val checks = candidates.map { s -> async { gate.withPermit { LinkChecker.works(http, s) } } }
         for ((i, check) in checks.withIndex()) {
             if (check.await()) {
                 checks.drop(i + 1).forEach { it.cancel() }
@@ -633,52 +689,36 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         null
     }
 
-    /** "Let me choose": stops the automatic search. */
-    fun cancelAutoPlay() {
-        autoPlayJob?.cancel()
-        movieAutoStatus = null
-    }
-
     fun closeMovie() {
         autoPlayJob?.cancel()
         movieAutoStatus = null
-        movieAutoFailed = false
+        movieProblem = null
         selectedMovie = null
         movieStreams = null
     }
 
-    fun playMovie(stream: StreamOption) {
-        autoPlayJob?.cancel()
-        movieAutoStatus = null
-        movieAttempts = 0
-        movieQueue = listOf(stream) + LinkChecker.rank(movieStreams.orEmpty().filter { it.playable && it != stream })
-        startMovie(stream)
-    }
-
     private fun startMovie(stream: StreamOption) {
-        val title = selectedMovie?.name ?: "Movie"
         movieAttempts++
-        screen = Screen.WatchingMovie(title, stream)
+        screen = Screen.WatchingMovie(playingTitle, stream)
     }
 
     /**
-     * The player couldn't play a source: like Nuvio's stream fallback, move on to the next
-     * working source automatically, up to 5 tries. Returns false when there's nothing left.
+     * The player couldn't play a source: like Nuvio's stream fallback, quietly move on to the next
+     * working source, up to 5 tries. Returns false when there's nothing left to try.
      */
     fun moviePlaybackFailed(failed: StreamOption): Boolean {
         if (movieAttempts >= 5) return false
         val index = movieQueue.indexOf(failed)
         if (index < 0 || index >= movieQueue.lastIndex) return false
-        movieNotice = "That source didn't play — trying another one…"
+        movieNotice = "That one didn't play — trying another…"
         autoPlayJob?.cancel()
         autoPlayJob = viewModelScope.launch {
             val next = findWorking(movieQueue, startAt = index + 1)
-            movieAutoStatus = null
             if (next != null) {
                 startMovie(next)
             } else {
                 movieNotice = null
-                movieAutoFailed = true
+                movieProblem = "None of the other sources worked. Try again in a little while."
                 screen = Screen.Movies
             }
         }
