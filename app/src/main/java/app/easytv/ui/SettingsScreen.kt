@@ -185,7 +185,7 @@ private fun ProviderList(
                 }
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    describe(provider.login),
+                    describe(provider.login) + (provider.serverIp?.let { " · IP $it" } ?: ""),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -242,9 +242,11 @@ private fun ProviderForm(vm: TvViewModel, existing: Provider?, onDone: () -> Uni
     }
     var username by rememberSaveable { mutableStateOf((old as? Login.Account)?.username ?: "") }
     var password by rememberSaveable { mutableStateOf((old as? Login.Account)?.password ?: "") }
+    var serverIp by rememberSaveable { mutableStateOf(existing?.serverIp ?: "") }
+    val ipOk = serverIp.isBlank() || app.easytv.net.ServerDns.isIpAddress(serverIp)
 
     fun draft(): Login = if (playlist) Login.Playlist(url.trim()) else Login.Account(url.trim(), username.trim(), password.trim())
-    val canSubmit = url.isNotBlank() && (playlist || (username.isNotBlank() && password.isNotBlank()))
+    val canSubmit = url.isNotBlank() && (playlist || (username.isNotBlank() && password.isNotBlank())) && ipOk
     val inUse = existing != null && existing.id == vm.activeProviderId
 
     Text(if (existing == null) "Add a provider" else "Edit provider", style = MaterialTheme.typography.displaySmall)
@@ -298,6 +300,25 @@ private fun ProviderForm(vm: TvViewModel, existing: Provider?, onDone: () -> Uni
     }
 
     Spacer(Modifier.height(20.dp))
+    Text("Advanced", style = MaterialTheme.typography.titleMedium)
+    Spacer(Modifier.height(8.dp))
+    RemoteTextField(
+        value = serverIp,
+        onValueChange = { serverIp = it.trim() },
+        label = { Text("Server IP address (optional)") },
+        placeholder = { Text("e.g. 152.233.94.39") },
+        supportingText = {
+            Text(
+                if (!ipOk) "That isn't an IP address (four numbers with dots)."
+                else "Only if your provider gave you an IP (\"DNS\") to use. Easy TV then connects to this IP for the server address above. Leave empty normally.",
+            )
+        },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+        modifier = Modifier.fillMaxWidth(),
+    )
+
+    Spacer(Modifier.height(20.dp))
     vm.testResult?.let {
         Card(Modifier.fillMaxWidth()) { Text(it, Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium) }
         Spacer(Modifier.height(12.dp))
@@ -313,21 +334,21 @@ private fun ProviderForm(vm: TvViewModel, existing: Provider?, onDone: () -> Uni
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.horizontalScroll(rememberScrollState()),
     ) {
-        OutlinedButton(onClick = { vm.testLogin(draft()) }, enabled = canSubmit && !vm.testing) {
+        OutlinedButton(onClick = { vm.testLogin(draft(), serverIp) }, enabled = canSubmit && !vm.testing) {
             if (vm.testing) CircularProgressIndicator(Modifier.height(18.dp), strokeWidth = 2.dp) else Text("Test connection")
         }
         if (!inUse) {
-            Button(onClick = { vm.saveProvider(existing?.id, name, draft(), useNow = true); onDone() }, enabled = canSubmit) {
+            Button(onClick = { vm.saveProvider(existing?.id, name, draft(), useNow = true, serverIp = serverIp); onDone() }, enabled = canSubmit) {
                 Text("Save and use")
             }
         }
         val saveLabel = if (inUse) "Save and reload" else "Save"
         if (inUse) {
-            Button(onClick = { vm.saveProvider(existing?.id, name, draft(), useNow = false); onDone() }, enabled = canSubmit) {
+            Button(onClick = { vm.saveProvider(existing?.id, name, draft(), useNow = false, serverIp = serverIp); onDone() }, enabled = canSubmit) {
                 Text(saveLabel)
             }
         } else {
-            OutlinedButton(onClick = { vm.saveProvider(existing?.id, name, draft(), useNow = false); onDone() }, enabled = canSubmit) {
+            OutlinedButton(onClick = { vm.saveProvider(existing?.id, name, draft(), useNow = false, serverIp = serverIp); onDone() }, enabled = canSubmit) {
                 Text(saveLabel)
             }
         }

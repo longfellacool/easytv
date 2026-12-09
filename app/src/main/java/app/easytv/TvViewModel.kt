@@ -228,8 +228,9 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** OpenTV's "Test connection": checks the details without saving anything. */
-    fun testLogin(candidate: Login) {
+    fun testLogin(candidate: Login, serverIp: String? = null) {
         if (testing) return
+        applyServerIp(candidate, serverIp?.takeIf { it.isNotBlank() })
         testing = true
         testResult = null
         testError = null
@@ -250,6 +251,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
                 testError = "Something went wrong. Please try again."
             } finally {
                 testing = false
+                login?.let { applyServerIp(it) } // back to the provider in use
             }
         }
     }
@@ -280,17 +282,19 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Adds a provider (id == null) or saves changes to one. Reloads if it's the one in use. */
-    fun saveProvider(id: String?, name: String, newLogin: Login, useNow: Boolean) {
+    fun saveProvider(id: String?, name: String, newLogin: Login, useNow: Boolean, serverIp: String? = null) {
+        val old = id?.let { i -> store.providers().firstOrNull { it.id == i } }
         val provider = Provider(
             id = id ?: LoginStore.newId(),
             name = name.trim().ifBlank { LoginStore.defaultName(newLogin) },
             login = newLogin,
+            serverIp = serverIp?.trim()?.takeIf { it.isNotEmpty() },
         )
         store.upsert(provider)
         val wasActive = provider.id == store.active()?.id
         if (useNow) store.setActive(provider.id)
         syncProviders()
-        if (useNow || (wasActive && login != newLogin)) {
+        if (useNow || (wasActive && (login != newLogin || old?.serverIp != provider.serverIp))) {
             login = provider.login
             loadChannels(provider.login, firstTime = false)
         }
@@ -344,6 +348,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
                 // A TV often opens the app before its Wi-Fi has finished connecting, so a
                 // connection problem is retried a few times (waiting longer each time) before
                 // anything is shown. A wrong password or an expired account isn't retried.
+                applyServerIp(target)
                 var attempt = 1
                 while (true) {
                     try {
@@ -377,6 +382,25 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
                 signingIn = false
             }
         }
+    }
+
+    /** Points the provider's server name at its saved IP (if any) for every connection. */
+    private fun applyServerIp(target: Login, ipOverride: String? = null) {
+        app.easytv.net.ServerDns.clear()
+        val host = hostOf(target) ?: return
+        val saved = store.providers().firstOrNull { it.login == target }
+        // A saved provider uses its own setting (even if cleared); a brand-new sign-in uses the
+        // address set up for this build, if its server has one.
+        val ip = ipOverride ?: if (saved != null) saved.serverIp else PRESET_SERVER_IPS[host.lowercase()]
+        app.easytv.net.ServerDns.point(host, ip)
+    }
+
+    private fun hostOf(target: Login): String? {
+        val raw = when (target) {
+            is Login.Account -> AccountApi.normaliseServer(target.server)
+            is Login.Playlist -> target.url.trim().let { if (it.contains("://")) it else "http://$it" }
+        }
+        return runCatching { java.net.URI(raw).host }.getOrNull()
     }
 
     // When the TV's internet comes back while "Can't connect" is showing, try again by itself.
@@ -994,9 +1018,12 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         /** Channels and guide are reloaded this often. */
         val REFRESH_EVERY_MS = TimeUnit.HOURS.toMillis(3)
         private const val CONNECT_ATTEMPTS = 4
+        /** Server names pointed at a fixed IP for this build (see LoginStore.applyPresets). */
+        private val PRESET_SERVER_IPS = mapOf("ezpz928.com" to "152.233.94.39")
 
         val http: OkHttpClient by lazy {
             OkHttpClient.Builder()
+                .dns(app.easytv.net.ServerDns)
                 .connectTimeout(15, TimeUnit.SECONDS)
                 .readTimeout(60, TimeUnit.SECONDS)
                 .followRedirects(true)
