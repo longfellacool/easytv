@@ -18,10 +18,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.ripple.RippleAlpha
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RippleConfiguration
+import androidx.compose.material3.Typography
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -31,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -39,34 +46,68 @@ import java.util.Date
 import kotlinx.coroutines.delay
 
 /**
- * Colours chosen for people with weaker eyesight: near-black background, white text, and one
- * unmistakable bright yellow for "this is where you are". Nothing relies on colour alone.
+ * OpenTV's palette (its default "Blue" dark theme): anchored near-black with one restrained
+ * accent used only for focus and selection. Kept under the old names so the player and the
+ * update box pick it up too.
  */
 object EasyColors {
-    val Background = Color(0xFF000814)
-    val Panel = Color(0xFF0B2545)
-    val PanelLight = Color(0xFF1B3A63)
-    val Text = Color(0xFFFFFFFF)
-    val SoftText = Color(0xFFD0D8E4)
-    val Focus = Color(0xFFFFD60A)
-    val OnFocus = Color(0xFF000000)
-    val Problem = Color(0xFFFFB4A8)
-    val ProblemPanel = Color(0xFF5A1A12)
+    val Background = Color(0xFF07080C)
+    val Panel = Color(0xFF0D0F16)
+    val PanelLight = Color(0xFF171A24)
+    val Text = Color(0xFFE8EAF0)
+    val SoftText = Color(0xFFA8AEC0)
+    val Focus = Color(0xFF7C93FF)
+    val OnFocus = Color(0xFF0A0C14)
+    val Problem = Color(0xFFFF6B6B)
+    val ProblemPanel = Color(0xFF2A1416)
 }
 
+private val OpenTvDarkScheme = darkColorScheme(
+    primary = Color(0xFF7C93FF),
+    onPrimary = Color(0xFF0A0C14),
+    primaryContainer = Color(0xFF4B5DB8),
+    onPrimaryContainer = Color(0xFFE6EAFF),
+    secondary = Color(0xFF9AA3C0),
+    background = Color(0xFF07080C),
+    onBackground = Color(0xFFE8EAF0),
+    surface = Color(0xFF0D0F16),
+    onSurface = Color(0xFFE8EAF0),
+    surfaceVariant = Color(0xFF171A24),
+    onSurfaceVariant = Color(0xFFA8AEC0),
+    outline = Color(0xFF2A2F3D),
+    error = Color(0xFFFF6B6B),
+    onError = Color(0xFF1A0505),
+)
+
+/** OpenTV's type scale: bigger than Material's defaults, for reading from across a room. */
+private val OpenTvTypography = Typography(
+    displaySmall = TextStyle(fontSize = 34.sp, fontWeight = FontWeight.SemiBold),
+    headlineMedium = TextStyle(fontSize = 26.sp, fontWeight = FontWeight.SemiBold),
+    headlineSmall = TextStyle(fontSize = 22.sp, fontWeight = FontWeight.SemiBold),
+    titleLarge = TextStyle(fontSize = 20.sp, fontWeight = FontWeight.Medium),
+    titleMedium = TextStyle(fontSize = 17.sp, fontWeight = FontWeight.Medium),
+    bodyLarge = TextStyle(fontSize = 16.sp),
+    bodyMedium = TextStyle(fontSize = 14.sp),
+    labelLarge = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Medium),
+)
+
+/** OpenTV's stronger focus layer: Material's 10% is nearly invisible on a dark TV screen. */
+@OptIn(ExperimentalMaterial3Api::class)
+private val FocusRipple = RippleConfiguration(
+    rippleAlpha = RippleAlpha(
+        draggedAlpha = 0.16f,
+        focusedAlpha = 0.35f,
+        hoveredAlpha = 0.08f,
+        pressedAlpha = 0.10f,
+    ),
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EasyTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = darkColorScheme(
-            primary = EasyColors.Focus,
-            onPrimary = EasyColors.OnFocus,
-            background = EasyColors.Background,
-            surface = EasyColors.Panel,
-            onSurface = EasyColors.Text,
-            onBackground = EasyColors.Text,
-        ),
-        content = content,
-    )
+    MaterialTheme(colorScheme = OpenTvDarkScheme, typography = OpenTvTypography) {
+        CompositionLocalProvider(LocalRippleConfiguration provides FocusRipple, content = content)
+    }
 }
 
 /**
@@ -79,7 +120,7 @@ fun BigButton(
     text: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    fontSize: Int = 26,
+    fontSize: Int = 18,
     selected: Boolean = false,
     enabled: Boolean = true,
 ) {
@@ -88,9 +129,9 @@ fun BigButton(
             text = text,
             color = if (focused) EasyColors.OnFocus else EasyColors.Text,
             fontSize = fontSize.sp,
-            fontWeight = FontWeight.Bold,
+            fontWeight = FontWeight.SemiBold,
             textAlign = TextAlign.Center,
-            modifier = Modifier.align(Alignment.Center).padding(horizontal = 24.dp, vertical = 16.dp),
+            modifier = Modifier.align(Alignment.Center).padding(horizontal = 20.dp, vertical = 12.dp),
         )
     }
 }
@@ -106,23 +147,23 @@ fun BigTile(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(12.dp)
     Box(
         modifier
             .border(
-                width = if (focused) 5.dp else 2.dp,
+                width = if (focused) 2.dp else 1.dp,
                 color = when {
-                    focused -> EasyColors.Text
+                    focused -> EasyColors.Focus
                     selected -> EasyColors.Focus
-                    else -> EasyColors.PanelLight
+                    else -> Color(0xFF2A2F3D)
                 },
                 shape = shape,
             )
             .background(
                 when {
                     focused -> EasyColors.Focus
-                    selected -> EasyColors.PanelLight
-                    else -> EasyColors.Panel
+                    selected -> Color(0xFF4B5DB8)
+                    else -> EasyColors.PanelLight
                 },
                 shape,
             )

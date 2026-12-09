@@ -75,35 +75,33 @@ class AccountApi(private val http: OkHttpClient) {
     }
 
     /**
-     * What is on now and next for one channel. Uses the provider's small per-channel guide
-     * (`get_short_epg`), so there is no huge guide file to download on a slow TV box.
-     * Titles come back base64-encoded on most providers.
+     * The coming programmes for one channel, from the provider's per-channel guide
+     * (`get_short_epg`). No huge guide file to download on a slow TV box. Titles come back
+     * base64-encoded on most providers.
      */
-    suspend fun nowNext(login: Login.Account, streamId: String): NowNext = withContext(Dispatchers.IO) {
-        val body = runCatching {
-            getJson(login, "get_short_epg") {
-                it.addQueryParameter("stream_id", streamId)
-                it.addQueryParameter("limit", "4")
-            }
-        }.getOrNull() as? JsonObject ?: return@withContext NowNext.Empty
+    suspend fun programmes(login: Login.Account, streamId: String, limit: Int = 30): List<Programme> =
+        withContext(Dispatchers.IO) {
+            val body = runCatching {
+                getJson(login, "get_short_epg") {
+                    it.addQueryParameter("stream_id", streamId)
+                    it.addQueryParameter("limit", limit.toString())
+                }
+            }.getOrNull() as? JsonObject ?: return@withContext emptyList()
 
-        val now = System.currentTimeMillis()
-        val programmes = (body["epg_listings"] as? JsonArray).orEmpty().mapNotNull { el ->
-            val o = el as? JsonObject ?: return@mapNotNull null
-            val start = o["start_timestamp"].long?.times(1000) ?: return@mapNotNull null
-            val end = o["stop_timestamp"].long?.times(1000) ?: return@mapNotNull null
-            Programme(
-                title = decode(o["title"].str) ?: return@mapNotNull null,
-                description = decode(o["description"].str),
-                startMillis = start,
-                endMillis = end,
-            )
-        }.filter { it.endMillis > now }.sortedBy { it.startMillis }
-
-        val current = programmes.firstOrNull { it.startMillis <= now }
-        val next = programmes.firstOrNull { it.startMillis > now }
-        NowNext(current, next)
-    }
+            val now = System.currentTimeMillis()
+            (body["epg_listings"] as? JsonArray).orEmpty().mapNotNull { el ->
+                val o = el as? JsonObject ?: return@mapNotNull null
+                val start = o["start_timestamp"].long?.times(1000) ?: return@mapNotNull null
+                val end = o["stop_timestamp"].long?.times(1000) ?: return@mapNotNull null
+                if (end <= start) return@mapNotNull null
+                Programme(
+                    title = decode(o["title"].str) ?: return@mapNotNull null,
+                    description = decode(o["description"].str),
+                    startMillis = start,
+                    endMillis = end,
+                )
+            }.filter { it.endMillis > now }.sortedBy { it.startMillis }.distinctBy { it.startMillis }
+        }
 
     // ---- Plumbing ----------------------------------------------------------------------------
 

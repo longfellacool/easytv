@@ -6,6 +6,7 @@
 package app.easytv
 
 import android.app.Application
+import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -21,15 +22,18 @@ import app.easytv.data.LoginStore
 import app.easytv.data.NowNext
 import app.easytv.data.PlaylistApi
 import app.easytv.data.Programme
+import app.easytv.ui.isTelevision
 import app.easytv.update.UpdateChecker
 import app.easytv.update.Updater
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import okhttp3.OkHttpClient
 
-/** Where an app update is up to. Shown as a big message box over the TV guide. */
+/** Where an app update is up to. Shown as a message box over the TV guide. */
 sealed interface UpdateState {
     data object Idle : UpdateState
     data class Offer(val update: UpdateChecker.Update) : UpdateState
@@ -39,7 +43,7 @@ sealed interface UpdateState {
     data class Problem(val message: String, val update: UpdateChecker.Update?) : UpdateState
 }
 
-/** Which of the three screens is showing. There is nothing else in the app. */
+/** Which screen is showing. There is nothing else in the app. */
 sealed interface Screen {
     data object Starting : Screen
     data object SignIn : Screen
@@ -49,9 +53,13 @@ sealed interface Screen {
     data class Watching(val channel: Channel) : Screen
 }
 
+/** OpenTV's "Is this a TV or a phone/tablet?" question, asked on the sign-in screen. */
+enum class AppMode { TV, PHONE }
+
 class TvViewModel(app: Application) : AndroidViewModel(app) {
 
     private val store = LoginStore(app)
+    private val settings = app.getSharedPreferences("easytv_settings", Context.MODE_PRIVATE)
     private val accountApi = AccountApi(http)
     private val playlistApi = PlaylistApi(http)
     private var login: Login? = store.load()
@@ -59,27 +67,47 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
     var screen by mutableStateOf<Screen>(Screen.Starting)
         private set
 
-    // ---- Sign-in screen state ----
+    // ---- Sign-in screen ----
+    var appMode by mutableStateOf(
+        settings.getString(KEY_MODE, null)?.let { runCatching { AppMode.valueOf(it) }.getOrNull() }
+            ?: if (isTelevision(app)) AppMode.TV else AppMode.PHONE,
+    )
+        private set
     var signingIn by mutableStateOf(false)
         private set
     var signInError by mutableStateOf<String?>(null)
         private set
+    var testing by mutableStateOf(false)
+        private set
+    var testResult by mutableStateOf<String?>(null)
+        private set
+    var testError by mutableStateOf<String?>(null)
+        private set
 
-    // ---- Guide state ----
+    // ---- Guide ----
+    /** The provider's channel groups (not including "All channels"). */
     var categories by mutableStateOf<List<Category>>(emptyList())
         private set
     private var allChannels: List<Channel> = emptyList()
-    var selectedCategoryId by mutableStateOf<String?>(null)
+    var selectedCategoryId by mutableStateOf<String>(ALL)
         private set
     var channelsShown by mutableStateOf<List<Channel>>(emptyList())
         private set
-    val nowNext = mutableStateMapOf<String, NowNext>()
-    /** Goes up when a playlist's guide finishes downloading, so visible rows look again. */
-    var guideVersion by mutableStateOf(0)
+    var refreshing by mutableStateOf(false)
         private set
+
+    /** Upcoming programmes per channel id, filled in as rows come into view. */
+    val programmes = mutableStateMapOf<String, List<Programme>>()
+    private val programmesLoadedAt = HashMap<String, Long>()
     private var playlistGuide: Map<String, List<Programme>> = emptyMap()
     private val guideRequests = Semaphore(4)
     private val inFlight = HashSet<String>()
+    /** Goes up whenever the guide is reloaded, so visible rows ask again. */
+    var guideVersion by mutableStateOf(0)
+        private set
+    private var lastRefresh = 0L
+    private var pendingGuideUrl: String? = null
+    private var refreshLoop: Job? = null
 
     val lastChannelId: String? get() = store.lastChannelId
 
@@ -104,6 +132,237 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
+
+    // ==== Sign in ===============================================================================
+
+    fun chooseMode(mode: AppMode) {
+        appMode = mode
+        settings.edit().putString(KEY_MODE, mode.name).apply()
+    }
+
+    fun signIn(newLogin: Login) {
+        if (signingIn) return
+        signInError = null
+        testResult = null
+        testError = null
+        loadChannels(newLogin, firstTime = true)
+    }
+
+    /** OpenTV's "Test connection": checks the details without saving anything. */
+    fun testLogin(candidate: Login) {
+        if (testing) return
+        testing = true
+        testResult = null
+        testError = null
+        signInError = null
+        viewModelScope.launch {
+            try {
+                val count = when (candidate) {
+                    is Login.Account -> {
+                        accountApi.signIn(candidate)
+                        accountApi.channels(candidate).size
+                    }
+                    is Login.Playlist -> playlistApi.load(candidate).channels.size
+                }
+                testResult = "Connected — $count channels found."
+            } catch (e: FriendlyException) {
+                testError = e.message
+            } catch (e: Exception) {
+                testError = "Something went wrong. Please try again."
+            } finally {
+                testing = false
+            }
+        }
+    }
+
+    fun retry() {
+        login?.let { loadChannels(it, firstTime = false) }
+    }
+
+    fun signOut() {
+        refreshLoop?.cancel()
+        store.signOut()
+        login = null
+        allChannels = emptyList()
+        categories = emptyList()
+        channelsShown = emptyList()
+        programmes.clear()
+        programmesLoadedAt.clear()
+        playlistGuide = emptyMap()
+        signInError = null
+        testResult = null
+        testError = null
+        screen = Screen.SignIn
+    }
+
+    private fun loadChannels(target: Login, firstTime: Boolean) {
+        signingIn = true
+        if (!firstTime) screen = Screen.Starting
+        viewModelScope.launch {
+            try {
+                fetchAndApply(target)
+                if (firstTime) store.save(target)
+                login = target
+                screen = Screen.Guide
+                startRefreshLoop()
+                loadPlaylistGuideIfAny(target)
+            } catch (e: FriendlyException) {
+                if (firstTime) signInError = e.message else screen = Screen.CannotConnect(e.message.orEmpty())
+            } catch (e: Exception) {
+                val msg = "Something went wrong. Please try again."
+                if (firstTime) signInError = msg else screen = Screen.CannotConnect(msg)
+            } finally {
+                signingIn = false
+            }
+        }
+    }
+
+    /** Downloads the channel list and groups and puts them on screen. Throws on failure. */
+    private suspend fun fetchAndApply(target: Login) {
+        val (channels, cats, guideUrl) = when (target) {
+            is Login.Account -> {
+                accountApi.signIn(target)
+                Triple(
+                    accountApi.channels(target),
+                    runCatching { accountApi.categories(target) }.getOrDefault(emptyList()),
+                    null,
+                )
+            }
+            is Login.Playlist -> playlistApi.load(target).let { Triple(it.channels, it.categories, it.guideUrl) }
+        }
+        if (channels.isEmpty()) throw FriendlyException("Signed in, but your TV service has no channels to show.")
+        pendingGuideUrl = guideUrl
+        allChannels = channels
+        val used = channels.mapNotNull { it.categoryId }.toSet()
+        categories = cats.filter { it.id in used }
+        val remembered = store.lastCategoryId ?: selectedCategoryId
+        showCategory(if (remembered == ALL || categories.any { it.id == remembered }) remembered else ALL)
+        programmes.clear()
+        programmesLoadedAt.clear()
+        guideVersion++
+        lastRefresh = System.currentTimeMillis()
+    }
+
+    private suspend fun loadPlaylistGuideIfAny(target: Login) {
+        val url = pendingGuideUrl
+        if (target !is Login.Playlist || url == null) return
+        val ids = allChannels.mapNotNull { it.guideId }.toSet()
+        playlistGuide = playlistApi.loadGuide(url, ids)
+        programmes.clear()
+        programmesLoadedAt.clear()
+        guideVersion++
+    }
+
+    // ==== Refreshing channels and guide every 3 hours ===========================================
+
+    private fun startRefreshLoop() {
+        refreshLoop?.cancel()
+        refreshLoop = viewModelScope.launch {
+            while (true) {
+                delay(REFRESH_EVERY_MS)
+                refreshNow()
+            }
+        }
+    }
+
+    /** Called when the app comes back to the screen: catches up if it slept through a refresh. */
+    fun refreshIfStale() {
+        if (login != null && lastRefresh > 0 && System.currentTimeMillis() - lastRefresh >= REFRESH_EVERY_MS) {
+            refreshNow()
+            startRefreshLoop()
+        }
+    }
+
+    /**
+     * Reloads channels, groups and the guide in the background. Whatever is on screen stays put
+     * (including a programme being watched); if the provider can't be reached, the old list stays.
+     */
+    fun refreshNow() {
+        val target = login ?: return
+        if (refreshing) return
+        refreshing = true
+        viewModelScope.launch {
+            try {
+                fetchAndApply(target)
+                loadPlaylistGuideIfAny(target)
+            } catch (_: Exception) {
+                // Keep showing what we had; the next refresh will try again.
+            } finally {
+                refreshing = false
+            }
+        }
+    }
+
+    // ==== Guide data ============================================================================
+
+    fun showCategory(id: String) {
+        selectedCategoryId = id
+        store.lastCategoryId = id
+        channelsShown = if (id == ALL) allChannels else allChannels.filter { it.categoryId == id }
+    }
+
+    /** Called by each visible guide row. Loads its schedule once per refresh. */
+    fun ensureGuide(channel: Channel) {
+        val now = System.currentTimeMillis()
+        val loadedAt = programmesLoadedAt[channel.id]
+        val list = programmes[channel.id]
+        // Load again if never loaded, older than the refresh period, or the schedule has run out.
+        val stale = loadedAt == null || now - loadedAt > REFRESH_EVERY_MS ||
+            (list != null && list.isNotEmpty() && list.last().endMillis <= now)
+        if (!stale) return
+        when (val l = login) {
+            is Login.Playlist -> {
+                programmes[channel.id] = channel.guideId?.let { playlistGuide[it] }.orEmpty().filter { it.endMillis > now }
+                programmesLoadedAt[channel.id] = now
+            }
+            is Login.Account -> {
+                val streamId = channel.accountStreamId ?: return
+                if (!inFlight.add(channel.id)) return
+                viewModelScope.launch {
+                    try {
+                        programmes[channel.id] = guideRequests.withPermit { accountApi.programmes(l, streamId) }
+                        programmesLoadedAt[channel.id] = System.currentTimeMillis()
+                    } finally {
+                        inFlight.remove(channel.id)
+                    }
+                }
+            }
+            null -> Unit
+        }
+    }
+
+    /** What's on now and next for a channel, or null if its guide hasn't loaded yet. */
+    fun nowNext(channel: Channel, now: Long = System.currentTimeMillis()): NowNext? {
+        val list = programmes[channel.id] ?: return null
+        val upcoming = list.filter { it.endMillis > now }
+        return NowNext(
+            now = upcoming.firstOrNull { it.startMillis <= now },
+            next = upcoming.firstOrNull { it.startMillis > now },
+        )
+    }
+
+    // ==== Watching ==============================================================================
+
+    fun watch(channel: Channel) {
+        store.lastChannelId = channel.id
+        screen = Screen.Watching(channel)
+    }
+
+    /** Channel up / down. Wraps around at the ends of the list. */
+    fun changeChannel(step: Int) {
+        val current = (screen as? Screen.Watching)?.channel ?: return
+        val list = channelsShown.ifEmpty { allChannels }
+        if (list.isEmpty()) return
+        val index = list.indexOfFirst { it.id == current.id }.coerceAtLeast(0)
+        watch(list[Math.floorMod(index + step, list.size)])
+    }
+
+    fun backToGuide() {
+        screen = Screen.Guide
+        checkForUpdate()
+    }
+
+    // ==== Updates ===============================================================================
 
     /** Looks for a new version at most every 6 hours. Never interrupts someone watching. */
     fun checkForUpdate() {
@@ -151,129 +410,11 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         update = UpdateState.Idle
     }
 
-    fun signIn(newLogin: Login) {
-        if (signingIn) return
-        signInError = null
-        loadChannels(newLogin, firstTime = true)
-    }
-
-    fun retry() {
-        login?.let { loadChannels(it, firstTime = false) }
-    }
-
-    fun signOut() {
-        store.signOut()
-        login = null
-        allChannels = emptyList()
-        categories = emptyList()
-        channelsShown = emptyList()
-        nowNext.clear()
-        playlistGuide = emptyMap()
-        signInError = null
-        screen = Screen.SignIn
-    }
-
-    private fun loadChannels(target: Login, firstTime: Boolean) {
-        signingIn = true
-        if (!firstTime) screen = Screen.Starting
-        viewModelScope.launch {
-            try {
-                val (channels, cats, guideUrl) = when (target) {
-                    is Login.Account -> {
-                        accountApi.signIn(target)
-                        Triple(accountApi.channels(target), runCatching { accountApi.categories(target) }.getOrDefault(emptyList()), null)
-                    }
-                    is Login.Playlist -> playlistApi.load(target).let { Triple(it.channels, it.categories, it.guideUrl) }
-                }
-                if (channels.isEmpty()) throw FriendlyException("Signed in, but your TV service has no channels to show.")
-
-                if (firstTime) store.save(target)
-                login = target
-                allChannels = channels
-                val used = channels.mapNotNull { it.categoryId }.toSet()
-                categories = listOf(Category(ALL, "All channels")) + cats.filter { it.id in used }
-                val remembered = store.lastCategoryId
-                showCategory(if (categories.any { it.id == remembered }) remembered else ALL)
-                nowNext.clear()
-                screen = Screen.Guide
-
-                if (target is Login.Playlist && guideUrl != null) {
-                    val ids = channels.mapNotNull { it.guideId }.toSet()
-                    playlistGuide = playlistApi.loadGuide(guideUrl, ids)
-                    nowNext.clear()
-                    guideVersion++
-                }
-            } catch (e: FriendlyException) {
-                if (firstTime) signInError = e.message else screen = Screen.CannotConnect(e.message.orEmpty())
-            } catch (e: Exception) {
-                val msg = "Something went wrong. Please try again."
-                if (firstTime) signInError = msg else screen = Screen.CannotConnect(msg)
-            } finally {
-                signingIn = false
-            }
-        }
-    }
-
-    fun showCategory(id: String?) {
-        val chosen = id ?: ALL
-        selectedCategoryId = chosen
-        store.lastCategoryId = chosen
-        channelsShown = if (chosen == ALL) allChannels else allChannels.filter { it.categoryId == chosen }
-    }
-
-    /** Called by each visible guide row. Fetches "on now / next" once, and again when the show ends. */
-    fun ensureNowNext(channel: Channel) {
-        val now = System.currentTimeMillis()
-        val cached = nowNext[channel.id]
-        if (cached != null) {
-            val showEnded = cached.now != null && cached.now.endMillis <= now
-            val nextStarted = cached.now == null && cached.next != null && cached.next.startMillis <= now
-            if (!showEnded && !nextStarted) return
-        }
-        when (val l = login) {
-            is Login.Playlist -> {
-                val list = channel.guideId?.let { playlistGuide[it] }.orEmpty().filter { it.endMillis > now }
-                nowNext[channel.id] = NowNext(
-                    now = list.firstOrNull { it.startMillis <= now },
-                    next = list.firstOrNull { it.startMillis > now },
-                )
-            }
-            is Login.Account -> {
-                val streamId = channel.accountStreamId ?: return
-                if (!inFlight.add(channel.id)) return
-                viewModelScope.launch {
-                    try {
-                        nowNext[channel.id] = guideRequests.withPermit { accountApi.nowNext(l, streamId) }
-                    } finally {
-                        inFlight.remove(channel.id)
-                    }
-                }
-            }
-            null -> Unit
-        }
-    }
-
-    fun watch(channel: Channel) {
-        store.lastChannelId = channel.id
-        screen = Screen.Watching(channel)
-    }
-
-    /** Channel up / down, like a normal TV. Wraps around at the ends of the list. */
-    fun changeChannel(step: Int) {
-        val current = (screen as? Screen.Watching)?.channel ?: return
-        val list = channelsShown.ifEmpty { allChannels }
-        if (list.isEmpty()) return
-        val index = list.indexOfFirst { it.id == current.id }.coerceAtLeast(0)
-        watch(list[Math.floorMod(index + step, list.size)])
-    }
-
-    fun backToGuide() {
-        screen = Screen.Guide
-        checkForUpdate()
-    }
-
     companion object {
         const val ALL = "__all__"
+        private const val KEY_MODE = "app_mode"
+        /** Channels and guide are reloaded this often. */
+        val REFRESH_EVERY_MS = TimeUnit.HOURS.toMillis(3)
 
         val http: OkHttpClient by lazy {
             OkHttpClient.Builder()

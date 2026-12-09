@@ -83,7 +83,7 @@ import kotlinx.coroutines.delay
 fun PlayerScreen(channel: Channel, vm: TvViewModel) {
     val context = LocalContext.current
     val time = rememberTimeFormatter()
-    val info: NowNext? = vm.nowNext[channel.id]
+    val info: NowNext? = vm.nowNext(channel, rememberNow())
 
     var showBanner by remember { mutableStateOf(true) }
     var bannerTick by remember { mutableIntStateOf(0) }
@@ -109,7 +109,7 @@ fun PlayerScreen(channel: Channel, vm: TvViewModel) {
 
     // Start (or restart) the channel whenever it changes or we retry.
     LaunchedEffect(channel.id, attempt) {
-        vm.ensureNowNext(channel)
+        vm.ensureGuide(channel)
         loading = true
         failed = false
         val (url, headers) = splitHeaders(channel.streamUrl)

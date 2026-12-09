@@ -83,7 +83,7 @@ fun UpdateDialog(vm: TvViewModel) {
                                 "3. Press Back to return here, then press \"Update now\".",
                         )
                         Choice("Open settings", vm::openInstallPermission, "Update now", { vm.updateNow(state.update) })
-                        BigButton("Not now", vm::updateLater, fontSize = 22)
+                        BigButton("Not now", vm::updateLater, fontSize = 16)
                     }
                     is UpdateState.Downloading -> {
                         Title("Updating Easy TV…")
@@ -122,12 +122,12 @@ fun UpdateDialog(vm: TvViewModel) {
 
 @Composable
 private fun Title(text: String) = Text(
-    text, color = EasyColors.Text, fontSize = 36.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+    text, color = EasyColors.Text, fontSize = 26.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
 )
 
 @Composable
 private fun Body(text: String) = Text(
-    text, color = EasyColors.SoftText, fontSize = 26.sp, lineHeight = 36.sp, textAlign = TextAlign.Center,
+    text, color = EasyColors.SoftText, fontSize = 17.sp, lineHeight = 24.sp, textAlign = TextAlign.Center,
 )
 
 /** Two big buttons stacked; the first is where the remote starts. */
@@ -136,9 +136,9 @@ private fun Choice(first: String, onFirst: () -> Unit, second: String?, onSecond
     val focus = remember { FocusRequester() }
     LaunchedEffect(first) { awaitFrame(); runCatching { focus.requestFocus() } }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        BigButton(first, onFirst, Modifier.fillMaxWidth().height(90.dp).focusRequester(focus), fontSize = 30)
+        BigButton(first, onFirst, Modifier.fillMaxWidth().height(56.dp).focusRequester(focus), fontSize = 18)
         if (second != null && onSecond != null) {
-            BigButton(second, onSecond, Modifier.fillMaxWidth(), fontSize = 24)
+            BigButton(second, onSecond, Modifier.fillMaxWidth(), fontSize = 16)
         }
     }
 }

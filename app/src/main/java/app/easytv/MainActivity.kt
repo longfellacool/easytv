@@ -49,6 +49,12 @@ class MainActivity : ComponentActivity() {
 
     private val vm: TvViewModel by viewModels()
 
+    override fun onResume() {
+        super.onResume()
+        // Coming back after a while: reload channels and guide if the 3-hour refresh is due.
+        vm.refreshIfStale()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
@@ -56,11 +62,7 @@ class MainActivity : ComponentActivity() {
                 Box(Modifier.fillMaxSize().background(EasyColors.Background)) {
                     when (val screen = vm.screen) {
                         Screen.Starting -> Message("Getting your channels ready…", busy = true)
-                        Screen.SignIn -> SignInScreen(
-                            busy = vm.signingIn,
-                            error = vm.signInError,
-                            onSignIn = vm::signIn,
-                        )
+                        Screen.SignIn -> SignInScreen(vm)
                         is Screen.CannotConnect -> Message(
                             text = "Can't connect to your TV service right now.\n\n${screen.message}",
                             button = "Try again",
