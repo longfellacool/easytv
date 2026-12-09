@@ -10,7 +10,7 @@ android {
 
     defaultConfig {
         applicationId = "app.easytv"
-        minSdk = 23
+        minSdk = 24
         targetSdk = 36
         // Every online build gets the next number, so the app can tell when a newer one exists.
         val build = providers.environmentVariable("BUILD_NUMBER").orNull?.toIntOrNull() ?: 1
