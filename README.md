@@ -11,28 +11,25 @@ search, profiles, settings, parental controls, phone pairing, self-update and di
 
 ## What the viewer sees
 
-**Sign in (only once)**
-- There are two plain choices: *Username & Password* (Xtream Codes) or *Playlist Link* (M3U).
-- Each box has a large label above it. The password is shown as it's typed, so typing mistakes are easy to see.
-- Errors are written in plain English, for example: "The username or password is not right."
-- The app remembers the login. From then on it opens straight to the TV Guide.
+The sign-in screen and TV guide follow OpenTV's design (its dark "Blue" theme and layout).
 
-**TV Guide**
-- A big clock and the date are at the top, with a one-line hint: "Use ▲ ▼ to pick a channel, then press OK to watch."
-- Channel groups (News, Sports…) are big buttons on the left.
-- Each channel row shows its number, logo and name, what's *on now* (with a progress bar and end time) and what's *on next*.
-- When the viewer comes back to the guide, the remote is already on the channel they were last watching.
-- *Sign out* is at the bottom of the groups list and always asks "Are you sure?". The safe answer is selected first.
+**Sign in**
+- On a TV it opens on **Set up from your phone**. You scan the QR code, type the provider details on your phone, and enter the six-digit code shown on the TV. The TV runs a small web page on your home network for 5 minutes. Nothing goes over the internet.
+- **Type it on the TV instead** opens OpenTV's "Add your provider" form. It has Xtream / M3U chips, paste buttons, *Test connection* and *Save and load*.
+- On a phone or tablet the form opens straight away.
 
-**Watching**
-- ▲ / ▼ (or CH+ / CH−) change channel, like a normal TV.
-- OK shows the channel name, what's on now and next, and three big buttons: *◀ Previous channel*, *TV Guide* and *Next channel ▶*. The banner hides itself after 8 seconds.
-- **Back always goes to the TV Guide.**
-- If a channel stops, the app quietly tries again 3 times. If it still fails, it says "Sorry, this channel isn't working right now" and offers *Try again*.
-- On a touchscreen, tap the picture to show or hide the buttons.
+**TV guide (Live TV)**
+- A "Live TV" rail of channel groups is on the left. It slides shut while you browse and comes back when you press LEFT.
+- A preview pane is at the top: the highlighted channel plays muted in a 16:9 card, next to what's on now (with a progress bar), a synopsis and what's on next. It has buttons to **Refresh** and **Change provider (+)**.
+- The programme grid has channels down the left and a 12-hour time-line. The programme on now is highlighted. Press OK on a channel or programme to watch.
+- Back returns to the channel you were watching.
+- Phones get OpenTV's compact layout: group chips and a channel list.
 
-**Design:** near-black background, white text and large type everywhere (20–44 sp). Whatever
-the remote is on turns **solid yellow with black text** and gets a thick white outline.
+**Automatic refresh:** channels, groups and the guide reload every 3 hours. They also reload when the app is reopened after more than 3 hours. Whatever you're watching keeps playing.
+
+**Watching:** ▲/▼ change channel, OK shows the info banner, and Back returns to the guide.
+
+**Updates:** new versions published on this repository's Releases page are offered on the TV guide and install themselves.
 
 ## Build it without Android Studio (GitHub, free)
 
@@ -72,9 +69,11 @@ app/src/main/java/app/easytv/
     M3uParser.kt         streaming playlist reader       (adapted from OpenTV)
     XmltvParser.kt       streaming guide reader          (adapted from OpenTV)
     LoginStore.kt        remembers the login, last channel and last group
+  pairing/               phone sign-in: local web page, QR code (from OpenTV)
+  update/                over-the-air updates from GitHub Releases
   ui/
     Common.kt            colours, BigButton/BigTile, clock
-    EasyTextField.kt     remote-friendly text box        (adapted from OpenTV)
+    RemoteTextField.kt   remote-friendly text box        (from OpenTV)
     SignInScreen.kt
     GuideScreen.kt
     PlayerScreen.kt
