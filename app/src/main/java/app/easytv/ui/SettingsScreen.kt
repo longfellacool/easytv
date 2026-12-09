@@ -56,6 +56,16 @@ import app.easytv.BuildConfig
 import app.easytv.TvViewModel
 import app.easytv.data.Login
 import app.easytv.data.Provider
+import app.easytv.addons.AddonServer
+import app.easytv.pairing.QrCodes
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.android.awaitFrame
 
 /**
@@ -202,6 +212,11 @@ private fun ProviderList(
     }
 
     Spacer(Modifier.height(32.dp))
+    ChannelsSection(vm)
+    Spacer(Modifier.height(32.dp))
+    AddonsSection(vm)
+
+    Spacer(Modifier.height(32.dp))
     Text("About", style = MaterialTheme.typography.headlineSmall)
     Spacer(Modifier.height(6.dp))
     Text(
@@ -323,4 +338,146 @@ private fun ProviderForm(vm: TvViewModel, existing: Provider?, onDone: () -> Uni
 private fun describe(login: Login): String = when (login) {
     is Login.Account -> "Xtream Codes · ${login.server} · ${login.username}"
     is Login.Playlist -> "M3U playlist · ${login.url}"
+}
+
+
+// ---- Channels & TV guide ----------------------------------------------------------------------
+
+@Composable
+private fun ChannelsSection(vm: TvViewModel) {
+    val time = rememberTimeFormatter()
+    Text("Channels & TV guide", style = MaterialTheme.typography.headlineSmall)
+    Spacer(Modifier.height(6.dp))
+    Text(
+        "These reload by themselves every 3 hours." +
+            if (vm.lastRefresh > 0) " Last updated at ${time(vm.lastRefresh)}." else "",
+        style = MaterialTheme.typography.bodyLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Spacer(Modifier.height(12.dp))
+    Button(onClick = vm::refreshNow, enabled = !vm.refreshing) {
+        if (vm.refreshing) {
+            CircularProgressIndicator(Modifier.height(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+            Spacer(Modifier.padding(4.dp))
+            Text("Refreshing…")
+        } else {
+            Text("Refresh channels and TV guide now")
+        }
+    }
+}
+
+// ---- Stremio add-ons ----------------------------------------------------------------------------
+
+@Composable
+private fun AddonsSection(vm: TvViewModel) {
+    var link by rememberSaveable { mutableStateOf("") }
+    var showPhone by remember { mutableStateOf(false) }
+
+    Text("Stremio add-ons", style = MaterialTheme.typography.headlineSmall)
+    Spacer(Modifier.height(6.dp))
+    Text(
+        "Add-ons fill the Movies tab. Paste an add-on's link (it usually ends in manifest.json), or add them from your phone.",
+        style = MaterialTheme.typography.bodyLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Spacer(Modifier.height(12.dp))
+    RemoteTextField(
+        value = link,
+        onValueChange = { link = it },
+        label = { Text("Add-on link") },
+        placeholder = { Text("https://…/manifest.json") },
+        trailingIcon = { PasteButton { link += it } },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Spacer(Modifier.height(12.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+        Button(onClick = { vm.installAddon(link); link = "" }, enabled = link.isNotBlank() && !vm.addonBusy) { Text("Add add-on") }
+        OutlinedButton(onClick = { showPhone = true }) { Text("Manage from my phone (QR)") }
+        OutlinedButton(onClick = vm::refreshAddons, enabled = !vm.addonBusy) { Text("Refresh add-ons") }
+        if (vm.addons.none { it.manifestUrl == CINEMETA_URL }) {
+            OutlinedButton(onClick = { vm.installAddon(CINEMETA_URL) }, enabled = !vm.addonBusy) { Text("Add Cinemeta (free movie listings)") }
+        }
+    }
+    if (vm.addonBusy) {
+        Spacer(Modifier.height(10.dp))
+        CircularProgressIndicator(Modifier.height(22.dp), strokeWidth = 2.dp)
+    }
+    vm.addonMessage?.let {
+        Spacer(Modifier.height(10.dp))
+        Text(it, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary)
+    }
+    Spacer(Modifier.height(16.dp))
+    if (vm.addons.isEmpty()) {
+        Text("No add-ons installed.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    vm.addons.forEach { addon ->
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), modifier = Modifier.fillMaxWidth()) {
+            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("${addon.name}  ${addon.version}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    val what = buildList {
+                        val movies = addon.catalogs.count { it.type == "movie" && !it.needsInput }
+                        if (movies > 0) add("$movies movie lists")
+                        if (addon.resources.any { it.name == "stream" }) add("sources")
+                    }.joinToString(" · ").ifBlank { "No movie lists or sources" }
+                    Text(what, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(addon.manifestUrl, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                OutlinedButton(onClick = { vm.removeAddon(addon.manifestUrl) }) { Text("Remove") }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+    }
+
+    if (showPhone) AddonPhoneDialog(vm, onClose = { showPhone = false })
+}
+
+/** The QR code and code for managing add-ons from a phone, while the dialog is open. */
+@Composable
+private fun AddonPhoneDialog(vm: TvViewModel, onClose: () -> Unit) {
+    val server = remember { AddonServer(vm.addonStore) }
+    val state by server.state.collectAsState()
+    DisposableEffect(Unit) {
+        server.start()
+        onDispose { server.stop() }
+    }
+    val closeFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { awaitFrame(); runCatching { closeFocus.requestFocus() } }
+
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Manage add-ons from your phone") },
+        text = {
+            when (val s = state) {
+                is AddonServer.State.Listening -> {
+                    val qr = remember(s.session.url) { QrCodes.render(s.session.url, 600) }
+                    Row(horizontalArrangement = Arrangement.spacedBy(28.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (qr != null) {
+                            Image(
+                                bitmap = qr.asImageBitmap(),
+                                contentDescription = "QR code for the add-on manager",
+                                modifier = Modifier.size(240.dp).clip(RoundedCornerShape(12.dp)).background(Color.White).padding(10.dp),
+                            )
+                        }
+                        Column {
+                            Text("Scan the code with your phone's camera (same Wi-Fi as the TV).", style = MaterialTheme.typography.bodyLarge)
+                            Spacer(Modifier.height(16.dp))
+                            Text("Code to enter on your phone", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(s.session.code.toCharArray().joinToString("  "), fontSize = 40.sp, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.height(12.dp))
+                            Text("Or open this in your phone's browser:", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(s.session.shortUrl, style = MaterialTheme.typography.titleLarge)
+                            Spacer(Modifier.height(12.dp))
+                            Text("${vm.addons.size} add-ons installed", style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+                is AddonServer.State.Failed -> Text(s.reason)
+                AddonServer.State.Idle -> CircularProgressIndicator()
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose, modifier = Modifier.focusRequester(closeFocus)) { Text("Done") } },
+    )
 }

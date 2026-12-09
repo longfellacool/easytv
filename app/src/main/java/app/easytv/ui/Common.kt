@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.ripple.RippleAlpha
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RippleConfiguration
@@ -112,7 +113,13 @@ private val FocusRipple = RippleConfiguration(
 @Composable
 fun EasyTheme(content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = OpenTvDarkScheme, typography = OpenTvTypography) {
-        CompositionLocalProvider(LocalRippleConfiguration provides FocusRipple, content = content)
+        // Text that doesn't name a colour (channel names in the guide, for one) takes this.
+        // Without it Compose falls back to black, which vanished on the black background.
+        CompositionLocalProvider(
+            LocalRippleConfiguration provides FocusRipple,
+            LocalContentColor provides Color(0xFFFFFFFF),
+            content = content,
+        )
     }
 }
 

@@ -108,7 +108,7 @@ fun GuideScreen(vm: TvViewModel) {
     val now = rememberNow()
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        HomeMenu(HomeTab.GUIDE, onGuide = {}, onSports = vm::openSports, onSettings = vm::openSettings)
+        HomeMenu(HomeTab.GUIDE, onGuide = {}, onSports = vm::openSports, onMovies = vm::openMovies, onSettings = vm::openSettings)
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
             if (maxWidth < 600.dp) {
                 CompactGuide(vm, now)

@@ -56,6 +56,7 @@ import app.easytv.HomeTab
 import app.easytv.TvViewModel
 import app.easytv.sports.ChannelMatch
 import app.easytv.sports.DefaultLeagues
+import app.easytv.sports.FightLeagues
 import app.easytv.sports.Game
 import app.easytv.sports.GameState
 import app.easytv.sports.MatchReason
@@ -74,15 +75,22 @@ import kotlinx.coroutines.android.awaitFrame
 fun SportsHubScreen(vm: TvViewModel) {
     var picking by remember { mutableStateOf<Game?>(null) }
     val games = vm.sportsGames
-    val live = games.count { it.state == GameState.LIVE }
+    val fights = vm.sportsFights
+    val (dayStart, dayEnd) = remember(vm.sportsDay) { dayBounds(vm.sportsDay) }
+    val fightsThatDay = fights.filter { it.startMillis in dayStart until dayEnd }
+    val live = (games + fights).count { it.state == GameState.LIVE }
+    val upcomingFights = fights.filter { it.state != GameState.POST || System.currentTimeMillis() - it.startMillis < 36 * 3_600_000L }
     val shown = when (vm.sportsFilter) {
-        TvViewModel.SPORTS_ALL -> games
-        TvViewModel.SPORTS_LIVE -> games.filter { it.state == GameState.LIVE }
-        else -> games.filter { it.league.id == vm.sportsFilter }
+        TvViewModel.SPORTS_ALL -> (games + fightsThatDay).sortedWith(compareBy<Game>({ order(it.state) }, { it.startMillis }))
+        TvViewModel.SPORTS_LIVE -> (games + fights).filter { it.state == GameState.LIVE }
+        TvViewModel.SPORTS_FIGHTS -> upcomingFights
+        else -> if (FightLeagues.any { it.id == vm.sportsFilter }) upcomingFights.filter { it.league.id == vm.sportsFilter }
+        else games.filter { it.league.id == vm.sportsFilter }
     }
+    val isFightView = vm.sportsFilter == TvViewModel.SPORTS_FIGHTS || FightLeagues.any { it.id == vm.sportsFilter }
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        HomeMenu(HomeTab.SPORTS, onGuide = vm::openGuide, onSports = {}, onSettings = vm::openSettings)
+        HomeMenu(HomeTab.SPORTS, onGuide = vm::openGuide, onSports = {}, onMovies = vm::openMovies, onSettings = vm::openSettings)
         Row(Modifier.fillMaxSize()) {
             // ---- League rail ----
             LazyColumn(
@@ -102,7 +110,7 @@ fun SportsHubScreen(vm: TvViewModel) {
                     }
                 }
                 item {
-                    LeagueEntry("All games (${games.size})", vm.sportsFilter == TvViewModel.SPORTS_ALL) {
+                    LeagueEntry("All games (${games.size + fightsThatDay.size})", vm.sportsFilter == TvViewModel.SPORTS_ALL) {
                         vm.filterSports(TvViewModel.SPORTS_ALL)
                     }
                 }
@@ -112,18 +120,39 @@ fun SportsHubScreen(vm: TvViewModel) {
                         vm.filterSports(league.id)
                     }
                 }
+                item {
+                    Text(
+                        "Boxing & MMA",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(start = 12.dp, top = 18.dp, bottom = 6.dp),
+                    )
+                }
+                item {
+                    LeagueEntry("🥊  All fights (${upcomingFights.size})", vm.sportsFilter == TvViewModel.SPORTS_FIGHTS) {
+                        vm.filterSports(TvViewModel.SPORTS_FIGHTS)
+                    }
+                }
+                items(FightLeagues, key = { it.id }) { league ->
+                    val n = upcomingFights.count { it.league.id == league.id }
+                    LeagueEntry("${league.name} ($n)", vm.sportsFilter == league.id) { vm.filterSports(league.id) }
+                }
             }
 
             // ---- Games ----
             Column(Modifier.weight(1f).padding(horizontal = 16.dp)) {
-                DayBar(vm)
+                if (isFightView) FightsBar(vm) else DayBar(vm)
                 when {
                     vm.sportsLoading && games.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator()
                     }
                     vm.sportsError != null && games.isEmpty() -> Message(vm.sportsError.orEmpty())
                     shown.isEmpty() -> Message(
-                        if (vm.sportsFilter == TvViewModel.SPORTS_LIVE) "No games are live right now." else "No games on this day.",
+                        when {
+                            vm.sportsFilter == TvViewModel.SPORTS_LIVE -> "No games are live right now."
+                            isFightView -> "No fights found in the next few weeks."
+                            else -> "No games on this day."
+                        },
                     )
                     else -> GameList(vm, shown, onPick = { picking = it })
                 }
@@ -182,12 +211,12 @@ private fun GameList(vm: TvViewModel, games: List<Game>, onPick: (Game) -> Unit)
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         items(games, key = { it.key }) { game ->
-            GameCard(
-                game = game,
-                matches = vm.sportsMatches[game.key].orEmpty(),
-                onClick = { onPick(game) },
-                modifier = if (game.key == games.first().key) Modifier.focusRequester(first) else Modifier,
-            )
+            val modifier = if (game.key == games.first().key) Modifier.focusRequester(first) else Modifier
+            if (game.isFight) {
+                FightCard(game, vm.sportsMatches[game.key].orEmpty(), onClick = { onPick(game) }, modifier = modifier)
+            } else {
+                GameCard(game, vm.sportsMatches[game.key].orEmpty(), onClick = { onPick(game) }, modifier = modifier)
+            }
         }
     }
 }
@@ -269,6 +298,112 @@ private fun GameCard(game: Game, matches: List<ChannelMatch>, onClick: () -> Uni
             } else if (game.state != GameState.POST) {
                 Text("No channel found", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+        }
+    }
+}
+
+/** A boxing or MMA card: event name, headliners, date and time, venue and where to watch. */
+@Composable
+private fun FightCard(game: Game, matches: List<ChannelMatch>, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    var focused by remember { mutableStateOf(false) }
+    val time = rememberTimeFormatter()
+    val shape = RoundedCornerShape(12.dp)
+    Row(
+        modifier
+            .fillMaxWidth()
+            .heightIn(min = 112.dp)
+            .background(if (focused) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface, shape)
+            .border(if (focused) 3.dp else 1.dp, if (focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, shape)
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(onClick = onClick)
+            .padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.width(150.dp)) {
+            Text(game.league.shortName, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(6.dp))
+            when (game.state) {
+                GameState.LIVE -> Text(
+                    "LIVE",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Black,
+                    color = Color.White,
+                    modifier = Modifier.background(Color(0xFFD32F2F), RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 1.dp),
+                )
+                GameState.POST -> Text("Finished", style = MaterialTheme.typography.titleMedium)
+                GameState.PRE -> {
+                    Text(shortDate(game.startMillis), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(time(game.startMillis), style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
+        Column(Modifier.weight(1f)) {
+            Text(
+                game.eventName ?: game.title,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (game.home.displayName.isNotBlank() && game.away.displayName.isNotBlank()) {
+                Text(
+                    "${game.home.displayName}  vs  ${game.away.displayName}",
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            game.venue?.let {
+                Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        Spacer(Modifier.width(16.dp))
+        Column(Modifier.width(260.dp)) {
+            if (game.broadcasts.isNotEmpty()) {
+                Text(
+                    "TV: " + game.broadcasts.joinToString(", "),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(4.dp))
+            }
+            val best = matches.firstOrNull()
+            if (best != null) {
+                Text(
+                    "▶ " + best.channel.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    best.reason.label + if (matches.size > 1) "  ·  ${matches.size - 1} more" else "",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            } else if (game.state != GameState.POST) {
+                Text("No channel found yet", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
+private fun FightsBar(vm: TvViewModel) {
+    Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("Upcoming fights", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.weight(1f))
+        if (vm.sportsLoading) {
+            Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            }
+        } else {
+            IconButton(onClick = vm::refreshSports) { Icon(Icons.Filled.Refresh, contentDescription = "Refresh") }
         }
     }
 }
@@ -380,6 +515,21 @@ private fun WatchGameDialog(game: Game, matches: List<ChannelMatch>, onWatch: (C
         confirmButton = { TextButton(onClick = onClose) { Text("Close") } },
     )
 }
+
+private fun order(s: GameState) = when (s) { GameState.LIVE -> 0; GameState.PRE -> 1; GameState.POST -> 2 }
+
+/** The selected day as local midnight to midnight. */
+private fun dayBounds(offset: Int): Pair<Long, Long> {
+    val cal = Calendar.getInstance().apply {
+        add(Calendar.DAY_OF_YEAR, offset)
+        set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+    }
+    val start = cal.timeInMillis
+    cal.add(Calendar.DAY_OF_YEAR, 1)
+    return start to cal.timeInMillis
+}
+
+private fun shortDate(millis: Long): String = SimpleDateFormat("EEE d MMM", Locale.getDefault()).format(java.util.Date(millis))
 
 private fun dayLabel(offset: Int): String = when (offset) {
     0 -> "Today"

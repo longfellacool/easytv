@@ -23,6 +23,12 @@ import app.easytv.data.NowNext
 import app.easytv.data.PlaylistApi
 import app.easytv.data.Programme
 import app.easytv.data.Provider
+import app.easytv.addons.Addon
+import app.easytv.addons.AddonCatalog
+import app.easytv.addons.AddonStore
+import app.easytv.addons.MetaItem
+import app.easytv.addons.StreamOption
+import app.easytv.addons.StremioClient
 import app.easytv.sports.ChannelMatch
 import app.easytv.sports.ChannelMatcher
 import app.easytv.sports.DefaultLeagues
@@ -32,6 +38,8 @@ import app.easytv.sports.SportsApi
 import app.easytv.ui.isTelevision
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import app.easytv.update.UpdateChecker
 import app.easytv.update.Updater
 import java.util.concurrent.TimeUnit
@@ -61,6 +69,8 @@ sealed interface Screen {
     data object Guide : Screen
     data object Settings : Screen
     data object Sports : Screen
+    data object Movies : Screen
+    data class WatchingMovie(val title: String, val stream: StreamOption) : Screen
     data class Watching(val channel: Channel) : Screen
 }
 
@@ -68,7 +78,12 @@ sealed interface Screen {
 enum class AppMode { TV, PHONE }
 
 /** The two parts of the main menu. */
-enum class HomeTab { GUIDE, SPORTS }
+enum class HomeTab { GUIDE, SPORTS, MOVIES }
+
+/** One row on the Movies tab: a catalog from one add-on. */
+data class MovieRow(val addon: Addon, val catalog: AddonCatalog) {
+    val key: String get() = "${addon.manifestUrl}|${catalog.type}|${catalog.id}"
+}
 
 class TvViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -125,7 +140,9 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
     /** Goes up whenever the guide is reloaded, so visible rows ask again. */
     var guideVersion by mutableStateOf(0)
         private set
-    private var lastRefresh = 0L
+    /** When channels and guide were last loaded (shown in Settings). */
+    var lastRefresh by mutableStateOf(0L)
+        private set
     private var pendingGuideUrl: String? = null
     private var refreshLoop: Job? = null
 
@@ -149,10 +166,31 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
     /** Rail selection: [SPORTS_LIVE], [SPORTS_ALL] or a league id. */
     var sportsFilter by mutableStateOf(SPORTS_ALL)
         private set
+    /** Boxing and MMA events over the coming weeks (looked up at most every 30 minutes). */
+    var sportsFights by mutableStateOf<List<Game>>(emptyList())
+        private set
+    private var fightsLoadedAt = 0L
+
     /** Channels in the playlist showing each game, keyed by [Game.key]. */
     var sportsMatches by mutableStateOf<Map<String, List<ChannelMatch>>>(emptyMap())
         private set
     private var sportsPoll: Job? = null
+
+    // ---- Stremio add-ons and the Movies tab ----
+    val stremio = StremioClient(http)
+    val addonStore = AddonStore(app, stremio)
+    var addons by mutableStateOf(addonStore.addons.value)
+        private set
+    var addonBusy by mutableStateOf(false)
+        private set
+    var addonMessage by mutableStateOf<String?>(null)
+        private set
+    val catalogItems = mutableStateMapOf<String, List<MetaItem>>()
+    private val catalogLoading = HashSet<String>()
+    var selectedMovie by mutableStateOf<MetaItem?>(null)
+        private set
+    var movieStreams by mutableStateOf<List<StreamOption>?>(null)
+        private set
 
     // ---- Over-the-air updates ----
     private val updateChecker = UpdateChecker(http)
@@ -166,6 +204,12 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         val saved = login
         if (saved == null) screen = Screen.SignIn else loadChannels(saved, firstTime = false)
         checkForUpdate()
+        viewModelScope.launch {
+            addonStore.addons.collect { list ->
+                addons = list
+                catalogItems.keys.retainAll(list.flatMap { a -> a.catalogs.map { MovieRow(a, it).key } }.toSet())
+            }
+        }
         viewModelScope.launch {
             Updater.installFailure.collect { message ->
                 if (message != null) {
@@ -464,7 +508,104 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun goHome() {
-        if (homeTab == HomeTab.SPORTS) openSports() else openGuide()
+        when (homeTab) {
+            HomeTab.SPORTS -> openSports()
+            HomeTab.MOVIES -> openMovies()
+            HomeTab.GUIDE -> openGuide()
+        }
+    }
+
+    // ==== Movies (from Stremio add-ons) =========================================================
+
+    fun openMovies() {
+        homeTab = HomeTab.MOVIES
+        stopSportsPoll()
+        screen = Screen.Movies
+    }
+
+    /** Every movie catalog the installed add-ons offer (ones that need typed input are left out). */
+    val movieRows: List<MovieRow>
+        get() = addons.flatMap { a -> a.catalogs.filter { it.type == "movie" && !it.needsInput }.map { MovieRow(a, it) } }
+
+    fun ensureCatalog(row: MovieRow) {
+        if (catalogItems.containsKey(row.key) || !catalogLoading.add(row.key)) return
+        viewModelScope.launch {
+            try {
+                catalogItems[row.key] = withContext(Dispatchers.IO) { runCatching { stremio.catalog(row.addon, row.catalog) }.getOrDefault(emptyList()) }
+            } finally {
+                catalogLoading.remove(row.key)
+            }
+        }
+    }
+
+    /** Opens a movie's page: fuller details from an add-on that has them, and playable sources from every add-on. */
+    fun openMovie(item: MetaItem) {
+        selectedMovie = item
+        movieStreams = null
+        val current = addons
+        viewModelScope.launch {
+            val details = withContext(Dispatchers.IO) {
+                current.filter { it.serves("meta", item.type, item.id) }.firstNotNullOfOrNull { a ->
+                    runCatching { stremio.meta(a, item.type, item.id) }.getOrNull()
+                }
+            }
+            if (details != null && selectedMovie?.id == item.id) {
+                selectedMovie = details.copy(poster = details.poster ?: item.poster)
+            }
+        }
+        viewModelScope.launch {
+            val streams = withContext(Dispatchers.IO) {
+                current.filter { it.serves("stream", item.type, item.id) }.map { a ->
+                    async { runCatching { stremio.streams(a, item.type, item.id) }.getOrDefault(emptyList()) }
+                }.awaitAll().flatten()
+            }
+            if (selectedMovie?.id == item.id) movieStreams = streams
+        }
+    }
+
+    fun closeMovie() {
+        selectedMovie = null
+        movieStreams = null
+    }
+
+    fun playMovie(stream: StreamOption) {
+        val title = selectedMovie?.name ?: "Movie"
+        screen = Screen.WatchingMovie(title, stream)
+    }
+
+    fun stopMovie() {
+        screen = Screen.Movies
+    }
+
+    // ==== Add-ons ===============================================================================
+
+    fun installAddon(url: String) {
+        if (addonBusy) return
+        addonBusy = true
+        addonMessage = null
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { addonStore.install(url) }
+            addonMessage = result.fold({ "Added ${it.name}." }, { it.message ?: "Couldn't add that add-on." })
+            addonBusy = false
+        }
+    }
+
+    fun removeAddon(manifestUrl: String) {
+        viewModelScope.launch(Dispatchers.IO) { addonStore.remove(manifestUrl) }
+    }
+
+    /** Re-reads every add-on's manifest and reloads the Movies tab. */
+    fun refreshAddons() {
+        if (addonBusy) return
+        addonBusy = true
+        addonMessage = null
+        viewModelScope.launch {
+            val total = addons.size
+            val updated = withContext(Dispatchers.IO) { addonStore.refreshAll() }
+            catalogItems.clear()
+            addonMessage = if (total == 0) "No add-ons installed yet." else "Refreshed $updated of $total add-ons."
+            addonBusy = false
+        }
     }
 
     // ==== Main menu: TV GUIDE / SPORTS HUB =====================================================
@@ -519,6 +660,12 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         try {
             val games = sportsApi.games(DefaultLeagues, sportsDay)
             sportsGames = games
+            val anyFightLive = sportsFights.any { it.state == GameState.LIVE }
+            if (System.currentTimeMillis() - fightsLoadedAt > (if (anyFightLive) 2 else 30) * 60_000L) {
+                sportsFights = sportsApi.fights()
+                fightsLoadedAt = System.currentTimeMillis()
+            }
+            val fights = sportsFights
             sportsError = null
             sportsUpdatedAt = System.currentTimeMillis()
             // Match games to channels off the main thread: big playlists have thousands of channels.
@@ -527,7 +674,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
             val playlist = playlistGuide
             sportsMatches = withContext(Dispatchers.Default) {
                 val matcher = ChannelMatcher(channels)
-                games.filter { it.state != GameState.POST || sportsDay < 0 }
+                (games.filter { it.state != GameState.POST || sportsDay < 0 } + fights.filter { it.state != GameState.POST })
                     .associate { game ->
                         game.key to matcher.match(game) { c -> guideCache[c.id] ?: c.guideId?.let { playlist[it] } }
                     }
@@ -591,6 +738,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         const val ALL = "__all__"
         const val SPORTS_ALL = "__all_games__"
         const val SPORTS_LIVE = "__live__"
+        const val SPORTS_FIGHTS = "__fights__"
         private const val KEY_MODE = "app_mode"
         /** Channels and guide are reloaded this often. */
         val REFRESH_EVERY_MS = TimeUnit.HOURS.toMillis(3)

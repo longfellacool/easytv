@@ -35,7 +35,7 @@ import androidx.compose.ui.unit.sp
 import app.easytv.HomeTab
 
 /**
- * The main menu along the top of the screen: TV GUIDE and SPORTS HUB, with the clock and
+ * The main menu along the top of the screen: TV GUIDE, SPORTS HUB and MOVIES, with the clock and
  * Settings on the right. Press OK on a tab to switch to it.
  */
 @Composable
@@ -43,6 +43,7 @@ fun HomeMenu(
     selected: HomeTab,
     onGuide: () -> Unit,
     onSports: () -> Unit,
+    onMovies: () -> Unit,
     onSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -67,6 +68,7 @@ fun HomeMenu(
         Spacer(Modifier.width(24.dp))
         MenuTab("TV GUIDE", selected == HomeTab.GUIDE, onGuide)
         MenuTab("SPORTS HUB", selected == HomeTab.SPORTS, onSports)
+        MenuTab("MOVIES", selected == HomeTab.MOVIES, onMovies)
         Spacer(Modifier.weight(1f))
         Text(time(now), style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onBackground)
         IconButton(onClick = onSettings) {
