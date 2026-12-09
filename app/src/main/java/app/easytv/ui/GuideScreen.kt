@@ -274,7 +274,7 @@ private fun GuidePreview(
     // scrolling past channels doesn't open a stream for each. Released when the guide closes,
     // before full-screen playback starts, so there's never more than one stream at a time.
     val previewPlayer = remember {
-        ExoPlayer.Builder(context).build().apply { volume = 1f; playWhenReady = true }
+        app.easytv.player.NuvioPlayer.build(context, live = true).apply { volume = 1f; playWhenReady = true }
     }
     DisposableEffect(Unit) { onDispose { previewPlayer.release() } }
     PauseWhenInBackground(previewPlayer)

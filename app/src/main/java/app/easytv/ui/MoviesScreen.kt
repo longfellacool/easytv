@@ -243,6 +243,25 @@ private fun MovieDetails(vm: TvViewModel, movie: MetaItem) {
                     val all = vm.movieStreams
                     val streams = all?.filter { it.playable }
                     val torrents = all?.count { it.isTorrent } ?: 0
+                    vm.movieAutoStatus?.let { status ->
+                        val stopFocus = remember { FocusRequester() }
+                        LaunchedEffect(Unit) { awaitFrame(); runCatching { stopFocus.requestFocus() } }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(12.dp))
+                            Text(status + " It will start playing by itself.", color = MaterialTheme.colorScheme.primary)
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedButton(onClick = vm::cancelAutoPlay, modifier = Modifier.focusRequester(stopFocus)) { Text("Let me choose") }
+                        Spacer(Modifier.height(16.dp))
+                    }
+                    if (vm.movieAutoFailed) {
+                        Text(
+                            "None of the sources answered just now. You can still try one below.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                    }
                     when {
                         streams == null -> Row(verticalAlignment = Alignment.CenterVertically) {
                             CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
@@ -270,7 +289,9 @@ private fun MovieDetails(vm: TvViewModel, movie: MetaItem) {
                         }
                         else -> {
                             val first = remember { FocusRequester() }
-                            LaunchedEffect(streams.size) { awaitFrame(); runCatching { first.requestFocus() } }
+                            LaunchedEffect(streams.size, vm.movieAutoStatus == null) {
+                                if (vm.movieAutoStatus == null) { awaitFrame(); runCatching { first.requestFocus() } }
+                            }
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.widthIn(max = 760.dp)) {
                                 streams.take(30).forEachIndexed { i, stream ->
                                     BigTile(

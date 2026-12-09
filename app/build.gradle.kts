@@ -19,8 +19,7 @@ android {
         // Where the app looks for updates: the GitHub repository this was built from.
         val repo = providers.environmentVariable("GITHUB_REPOSITORY").orNull ?: "longfellacool/easytv"
         buildConfigField("String", "UPDATE_REPO", "\"$repo\"")
-        // TV boxes, Fire TV and phones are ARM. Leaving out x86 keeps VLC's engine from
-        // doubling the download size.
+        // TV boxes, Fire TV and phones are ARM; leaving out x86 keeps the download smaller.
         ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") }
     }
 
@@ -59,7 +58,7 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     packaging {
-        // VLC's native libraries are compressed in the APK to keep the update download small.
+        // Native libraries are compressed in the APK to keep the update download small.
         jniLibs { useLegacyPackaging = true }
     }
 
@@ -91,6 +90,8 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.coil.compose)
     implementation(libs.zxing.core)
-    // VLC's playback engine (LGPL-2.1) for the built-in movie player.
-    implementation(libs.libvlc)
+    // Nuvio's FFmpeg audio decoder for Media3 (from NuvioPlusIPTV, GPL-3.0; see libs/NUVIO-FFMPEG-NOTICE.md):
+    // plays Dolby Digital, Dolby Digital Plus, DTS and TrueHD sound that TV boxes can't decode themselves.
+    implementation(libs.media3.decoder)
+    implementation(files("libs/nuvio-decoder-ffmpeg.aar"))
 }

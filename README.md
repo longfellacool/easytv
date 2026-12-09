@@ -86,6 +86,9 @@ app/src/main/java/app/easytv/
 
 ## Licence
 
+The player setup and its FFmpeg audio decoder (`app/libs/nuvio-decoder-ffmpeg.aar`) come from [NuvioPlusIPTV](https://github.com/homelessbrian/NuvioPlusIPTV) (GPL-3.0). The decoder is GPL-3.0-only and keeps its AndroidX Media3 Apache-2.0 notices and Kodi-derived parts; see `app/libs/NUVIO-FFMPEG-NOTICE.md`.
+
+
 Sports Hub is ported from [VesperTV](https://github.com/NoXqc/VesperTV) (GPL-3.0). "VesperTV" and its logo are trademarks of NoXqc and aren't used by this app.
 
 

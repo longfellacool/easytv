@@ -26,6 +26,7 @@ import app.easytv.data.Provider
 import app.easytv.addons.Addon
 import app.easytv.addons.AddonCatalog
 import app.easytv.addons.AddonStore
+import app.easytv.addons.LinkChecker
 import app.easytv.addons.MetaItem
 import app.easytv.addons.StreamOption
 import app.easytv.addons.StremioClient
@@ -40,6 +41,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import app.easytv.update.UpdateChecker
 import app.easytv.update.Updater
 import java.util.concurrent.TimeUnit
@@ -191,6 +193,16 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var movieStreams by mutableStateOf<List<StreamOption>?>(null)
         private set
+    /** "Checking sources… 3 of 10" while a working source is being looked for; null otherwise. */
+    var movieAutoStatus by mutableStateOf<String?>(null)
+        private set
+    /** A short message on the player ("That source didn't play — trying the next one"). */
+    var movieNotice by mutableStateOf<String?>(null)
+        private set
+    private var autoPlayJob: Job? = null
+    /** Sources in the order they'll be tried, and how many have been tried this time. */
+    private var movieQueue: List<StreamOption> = emptyList()
+    private var movieAttempts = 0
 
     // ---- Over-the-air updates ----
     private val updateChecker = UpdateChecker(http)
@@ -542,6 +554,9 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Opens a movie's page: fuller details from an add-on that has them, and playable sources from every add-on. */
     fun openMovie(item: MetaItem) {
+        autoPlayJob?.cancel()
+        movieAutoStatus = null
+        movieAutoFailed = false
         selectedMovie = item
         movieStreams = null
         val current = addons
@@ -561,21 +576,123 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
                     async { runCatching { stremio.streams(a, item.type, item.id) }.getOrDefault(emptyList()) }
                 }.awaitAll().flatten()
             }
-            if (selectedMovie?.id == item.id) movieStreams = streams
+            if (selectedMovie?.id == item.id) {
+                movieStreams = streams
+                autoPlay(streams)
+            }
         }
     }
 
+    /**
+     * Checks the sources in order (best first) and plays the first one that answers. Several
+     * are checked at once so it's quick; the viewer can stop it and choose instead.
+     */
+    private fun autoPlay(streams: List<StreamOption>) {
+        val ranked = LinkChecker.rank(streams.filter { it.playable })
+        movieQueue = ranked
+        movieAttempts = 0
+        if (ranked.isEmpty()) return
+        autoPlayJob?.cancel()
+        autoPlayJob = viewModelScope.launch {
+            val first = findWorking(ranked, startAt = 0)
+            movieAutoStatus = null
+            if (first != null) {
+                startMovie(first)
+            } else {
+                movieNotice = null
+                movieAutoStatus = null
+                movieAutoFailed = true
+            }
+        }
+    }
+
+    /** True when every source was checked and none answered. */
+    var movieAutoFailed by mutableStateOf(false)
+        private set
+
+    private suspend fun findWorking(queue: List<StreamOption>, startAt: Int): StreamOption? = coroutineScope {
+        val candidates = queue.drop(startAt).take(12)
+        if (candidates.isEmpty()) return@coroutineScope null
+        val gate = Semaphore(4)
+        var checked = 0
+        movieAutoStatus = "Finding a working source… 0 of ${candidates.size} checked"
+        val checks = candidates.map { s ->
+            async {
+                gate.withPermit { LinkChecker.works(http, s) }.also {
+                    checked++
+                    movieAutoStatus = "Finding a working source… $checked of ${candidates.size} checked"
+                }
+            }
+        }
+        for ((i, check) in checks.withIndex()) {
+            if (check.await()) {
+                checks.drop(i + 1).forEach { it.cancel() }
+                return@coroutineScope candidates[i]
+            }
+        }
+        null
+    }
+
+    /** "Let me choose": stops the automatic search. */
+    fun cancelAutoPlay() {
+        autoPlayJob?.cancel()
+        movieAutoStatus = null
+    }
+
     fun closeMovie() {
+        autoPlayJob?.cancel()
+        movieAutoStatus = null
+        movieAutoFailed = false
         selectedMovie = null
         movieStreams = null
     }
 
     fun playMovie(stream: StreamOption) {
+        autoPlayJob?.cancel()
+        movieAutoStatus = null
+        movieAttempts = 0
+        movieQueue = listOf(stream) + LinkChecker.rank(movieStreams.orEmpty().filter { it.playable && it != stream })
+        startMovie(stream)
+    }
+
+    private fun startMovie(stream: StreamOption) {
         val title = selectedMovie?.name ?: "Movie"
+        movieAttempts++
         screen = Screen.WatchingMovie(title, stream)
     }
 
+    /**
+     * The player couldn't play a source: like Nuvio's stream fallback, move on to the next
+     * working source automatically, up to 5 tries. Returns false when there's nothing left.
+     */
+    fun moviePlaybackFailed(failed: StreamOption): Boolean {
+        if (movieAttempts >= 5) return false
+        val index = movieQueue.indexOf(failed)
+        if (index < 0 || index >= movieQueue.lastIndex) return false
+        movieNotice = "That source didn't play — trying another one…"
+        autoPlayJob?.cancel()
+        autoPlayJob = viewModelScope.launch {
+            val next = findWorking(movieQueue, startAt = index + 1)
+            movieAutoStatus = null
+            if (next != null) {
+                startMovie(next)
+            } else {
+                movieNotice = null
+                movieAutoFailed = true
+                screen = Screen.Movies
+            }
+        }
+        return true
+    }
+
+    fun clearMovieNotice() {
+        movieNotice = null
+    }
+
     fun stopMovie() {
+        autoPlayJob?.cancel()
+        movieAutoStatus = null
+        movieNotice = null
         screen = Screen.Movies
     }
 

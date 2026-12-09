@@ -96,7 +96,7 @@ fun PlayerScreen(channel: Channel, vm: TvViewModel) {
     val guideButtonFocus = remember { FocusRequester() }
 
     val player = remember {
-        ExoPlayer.Builder(context).build().apply { playWhenReady = true }
+        app.easytv.player.NuvioPlayer.build(context, live = true).apply { playWhenReady = true }
     }
     DisposableEffect(Unit) { onDispose { player.release() } }
     PauseWhenInBackground(player)
