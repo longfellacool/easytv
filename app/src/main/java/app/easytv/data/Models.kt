@@ -45,5 +45,14 @@ data class NowNext(val now: Programme?, val next: Programme?) {
     }
 }
 
-/** A problem worded for the viewer, not for a developer. */
-class FriendlyException(message: String, cause: Throwable? = null) : Exception(message, cause)
+/**
+ * A problem worded for the viewer, not for a developer. [detail] is the technical reason
+ * (HTTP code, network error) shown in small print so a problem can be reported precisely.
+ * [retryable] is false when trying again can't help (wrong password, expired account).
+ */
+class FriendlyException(
+    message: String,
+    cause: Throwable? = null,
+    val detail: String? = cause?.let { "${it.javaClass.simpleName}: ${it.message.orEmpty()}".take(200) },
+    val retryable: Boolean = true,
+) : Exception(message, cause)

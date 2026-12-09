@@ -38,11 +38,21 @@ class AccountApi(private val http: OkHttpClient) {
         val user = body["user_info"] as? JsonObject
             ?: throw FriendlyException("The TV service did not answer properly. Please check the server address.")
         if (user["auth"].int == 0) {
-            throw FriendlyException("The username or password is not right. Please check them and try again.")
+            throw FriendlyException(
+                "The username or password is not right. Please check them and try again.",
+                detail = "auth=0",
+                retryable = false,
+            )
         }
+        // Only a status that really means "no service" stops sign-in. Panels also say "Active",
+        // "Trial", "Enabled" and other things for working accounts.
         val status = user["status"].str
-        if (status != null && !status.equals("Active", ignoreCase = true)) {
-            throw FriendlyException("Your TV service account is not active (it says \"$status\"). Please contact your TV provider.")
+        if (status != null && status.lowercase() in setOf("expired", "banned", "disabled", "inactive", "suspended")) {
+            throw FriendlyException(
+                "Your TV service account is not active (it says \"$status\"). Please contact your TV provider.",
+                detail = "status=$status",
+                retryable = false,
+            )
         }
     }
 
@@ -56,7 +66,9 @@ class AccountApi(private val http: OkHttpClient) {
 
     suspend fun channels(login: Login.Account): List<Channel> = withContext(Dispatchers.IO) {
         var counter = 0
-        getJson(login, "get_live_streams").list.mapNotNull { el ->
+        val items = getJson(login, "get_live_streams").list
+        val route = routeFor(login)
+        items.mapNotNull { el ->
             val o = el as? JsonObject ?: return@mapNotNull null
             val streamId = o["stream_id"].str ?: return@mapNotNull null
             val name = o["name"].str ?: return@mapNotNull null
@@ -67,7 +79,8 @@ class AccountApi(private val http: OkHttpClient) {
                 name = name.trim(),
                 categoryId = o["category_id"].str,
                 logoUrl = o["stream_icon"].str?.takeIf { it.startsWith("http") },
-                streamUrl = "${base(login)}/live/${login.username}/${login.password}/$streamId.ts",
+                // The address and app name that worked for this provider are used for playback too.
+                streamUrl = "${route.base}/live/${login.username}/${login.password}/$streamId.ts|User-Agent=${route.userAgent}",
                 guideId = o["epg_channel_id"].str,
                 accountStreamId = streamId,
             )
@@ -105,49 +118,120 @@ class AccountApi(private val http: OkHttpClient) {
 
     // ---- Plumbing ----------------------------------------------------------------------------
 
-    private fun base(login: Login.Account): String = normaliseServer(login.server)
+    /** An address and app name ("User-Agent") the provider answered. */
+    data class Route(val base: String, val userAgent: String)
 
+    /** What worked last time for each provider, so later requests go straight there. */
+    private val working = java.util.concurrent.ConcurrentHashMap<String, Route>()
+
+    fun routeFor(login: Login.Account): Route =
+        working[login.server] ?: Route(normaliseServer(login.server), USER_AGENTS.first())
+
+    /**
+     * Asks the provider's API, trying the ways IPTV panels commonly need before giving up:
+     *  - several app names, because many panels (and Cloudflare in front of them) turn away apps
+     *    they don't recognise with "403" or a web page instead of data;
+     *  - plain http:// when https:// fails (broken certificates are common on panels);
+     *  - the bare host when the address had a path the panel doesn't serve.
+     * The first combination that answers is remembered.
+     */
     private fun getJson(
         login: Login.Account,
         action: String?,
         extra: (HttpUrl.Builder) -> Unit = {},
     ): JsonElement {
-        val url = base(login).toHttpUrlOrNull()
-            ?: throw FriendlyException("The server address doesn't look right. It usually starts with http://")
+        val known = working[login.server]
+        val attempts = buildList {
+            if (known != null) add(known)
+            for (base in candidateBases(login.server)) for (ua in USER_AGENTS) add(Route(base, ua))
+        }.distinct()
+
+        var lastProblem: FriendlyException? = null
+        val unreachable = HashSet<String>()
+        for (route in attempts) {
+            if (route.base in unreachable) continue
+            try {
+                val result = fetch(route, login, action, extra)
+                working[login.server] = route
+                return result
+            } catch (e: Unreachable) {
+                unreachable += route.base // another app name won't help a connection that failed
+                lastProblem = e.problem
+            } catch (e: Refused) {
+                lastProblem = e.problem
+            }
+        }
+        throw lastProblem ?: FriendlyException("Could not reach the TV service.", detail = "no address to try")
+    }
+
+    private class Unreachable(val problem: FriendlyException) : Exception()
+    private class Refused(val problem: FriendlyException) : Exception()
+
+    private fun fetch(route: Route, login: Login.Account, action: String?, extra: (HttpUrl.Builder) -> Unit): JsonElement {
+        val url = "${route.base}/player_api.php".toHttpUrlOrNull()
+            ?: throw Refused(FriendlyException("The server address doesn't look right. It usually starts with http://", detail = "bad url: ${route.base}", retryable = false))
         val builder = url.newBuilder()
-            .encodedPath("/player_api.php")
             .addQueryParameter("username", login.username)
             .addQueryParameter("password", login.password)
         if (action != null) builder.addQueryParameter("action", action)
         extra(builder)
 
-        val request = Request.Builder().url(builder.build()).header("User-Agent", USER_AGENT).build()
+        val request = Request.Builder()
+            .url(builder.build())
+            .header("User-Agent", route.userAgent)
+            .header("Accept", "application/json, */*")
+            .build()
         val text = try {
             http.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) throw FriendlyException(describe(response.code))
+                if (!response.isSuccessful) {
+                    throw Refused(FriendlyException(describe(response.code), detail = "HTTP ${response.code} from ${route.base} (${route.userAgent})"))
+                }
                 response.body?.string().orEmpty()
             }
-        } catch (e: FriendlyException) {
+        } catch (e: Refused) {
             throw e
         } catch (e: IOException) {
-            throw FriendlyException(
-                "Could not reach the TV service. Please check the internet is working and the server address is right.",
-                e,
+            throw Unreachable(
+                FriendlyException(
+                    "Could not reach the TV service. Please check the internet is working and the server address is right.",
+                    e,
+                    detail = "${e.javaClass.simpleName}: ${e.message.orEmpty().take(120)} (${route.base})",
+                ),
             )
         }
-        if (text.isBlank()) throw FriendlyException("The TV service sent back nothing. Please try again in a minute.")
+        if (text.isBlank()) throw Refused(FriendlyException("The TV service sent back nothing. Please try again in a minute.", detail = "empty reply from ${route.base}"))
         return try {
-            json.parseToJsonElement(text)
+            json.parseToJsonElement(text.trimStart('\uFEFF'))
         } catch (e: Exception) {
-            throw FriendlyException("The server address doesn't seem to be a TV service. Please check it.", e)
+            throw Refused(
+                FriendlyException(
+                    "The TV service answered with a web page instead of channel data. It may be blocking this app, or the address may be wrong.",
+                    e,
+                    detail = "not JSON from ${route.base} (${route.userAgent}): ${text.take(60).replace('\n', ' ')}",
+                ),
+            )
         }
     }
 
     private fun describe(code: Int) = when (code) {
-        401, 403 -> "The username or password is not right. Please check them and try again."
+        401, 403 -> "The TV service refused the connection (code $code). The username or password may be wrong, or the service may be blocking this app."
         404 -> "The server address doesn't seem to be right. Please check it with your TV provider."
-        in 500..599 -> "The TV service is having problems right now. Please try again later."
+        429 -> "The TV service says too many requests. Please wait a minute and try again."
+        in 500..599 -> "The TV service is having problems right now (code $code). Please try again later."
         else -> "The TV service had a problem (code $code). Please try again."
+    }
+
+    /** The address as typed (path kept), then plain http, then the bare host. */
+    private fun candidateBases(raw: String): List<String> {
+        val first = normaliseServer(raw)
+        val parsed = first.toHttpUrlOrNull() ?: return listOf(first)
+        val port = if (parsed.port == HttpUrl.defaultPort(parsed.scheme)) "" else ":${parsed.port}"
+        val path = parsed.encodedPath.trimEnd('/')
+        return buildList {
+            add(first)
+            if (parsed.isHttps) add("http://${parsed.host}${if (parsed.port == 443) "" else port}$path")
+            if (path.isNotEmpty()) add("${parsed.scheme}://${parsed.host}$port")
+        }.distinct()
     }
 
     private fun decode(raw: String?): String? {
@@ -159,18 +243,32 @@ class AccountApi(private val http: OkHttpClient) {
     }
 
     companion object {
-        const val USER_AGENT = "EasyTV/1.0"
+        /** Used for requests that aren't to the provider (add-ons, scores, updates). */
+        const val USER_AGENT = "EasyTV/1.0 (Android)"
+
+        /** App names tried with the provider, in order. Widely accepted IPTV players first. */
+        val USER_AGENTS = listOf(
+            "IPTVSmartersPlayer",
+            "VLC/3.0.20 LibVLC/3.0.20",
+            "okhttp/4.12.0",
+            USER_AGENT,
+        )
 
         /**
-         * Makes what the viewer typed into a usable address: adds http:// if it was left off,
-         * and drops anything after the port (people often paste the whole player_api link).
+         * Makes what the viewer typed into a usable address: adds http:// if it was left off and
+         * drops a pasted API link's end ("/player_api.php?…", "/get.php?…"), but keeps any other
+         * path, which some providers need.
          */
         fun normaliseServer(raw: String): String {
-            var s = raw.trim().trimEnd('/')
+            var s = raw.trim().substringBefore('?').trimEnd('/')
             if (!s.startsWith("http://", true) && !s.startsWith("https://", true)) s = "http://$s"
-            val parsed = s.toHttpUrlOrNull() ?: return s
+            for (end in listOf("/player_api.php", "/get.php", "/xmltv.php", "/panel_api.php", "/c")) {
+                if (s.endsWith(end, ignoreCase = true)) s = s.dropLast(end.length)
+            }
+            val parsed = s.trimEnd('/').toHttpUrlOrNull() ?: return s
             val port = if (parsed.port == HttpUrl.defaultPort(parsed.scheme)) "" else ":${parsed.port}"
-            return "${parsed.scheme}://${parsed.host}$port"
+            val path = parsed.encodedPath.trimEnd('/')
+            return "${parsed.scheme}://${parsed.host}$port$path"
         }
     }
 }

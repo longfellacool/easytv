@@ -23,12 +23,29 @@ class PlaylistApi(private val http: OkHttpClient) {
 
     suspend fun load(login: Login.Playlist): Loaded = withContext(Dispatchers.IO) {
         val url = login.url.trim().let { if (it.contains("://")) it else "http://$it" }
-        val result = open(url).use { M3uParser.parse(it) }
-        if (result.channels.isEmpty()) {
-            throw FriendlyException("That link opened, but no TV channels were found in it. Please check the link.")
+        // Some providers only hand the playlist to apps they recognise: try the usual app names.
+        var problem: FriendlyException? = null
+        for (ua in AccountApi.USER_AGENTS) {
+            val result = try {
+                open(url, ua).use { M3uParser.parse(it) }
+            } catch (e: FriendlyException) {
+                problem = e
+                if (!e.retryable) throw e
+                continue
+            }
+            if (result.channels.isEmpty()) {
+                problem = FriendlyException(
+                    "That link opened, but no TV channels were found in it. Please check the link.",
+                    detail = "0 channels ($ua)",
+                )
+                continue
+            }
+            // Play with the same app name the provider accepted.
+            val channels = result.channels.map { c -> if ('|' in c.streamUrl) c else c.copy(streamUrl = "${c.streamUrl}|User-Agent=$ua") }
+            val categories = channels.mapNotNull { it.categoryId }.distinct().map { Category(it, it) }
+            return@withContext Loaded(channels, categories, result.guideUrl)
         }
-        val categories = result.channels.mapNotNull { it.categoryId }.distinct().map { Category(it, it) }
-        Loaded(result.channels, categories, result.guideUrl)
+        throw problem ?: FriendlyException("Could not open that link.")
     }
 
     /**
@@ -52,18 +69,24 @@ class PlaylistApi(private val http: OkHttpClient) {
             byChannel.mapValues { (_, list) -> list.sortedBy { it.startMillis } }
         }
 
-    private fun open(url: String): InputStream {
-        val request = Request.Builder().url(url).header("User-Agent", AccountApi.USER_AGENT).build()
+    private fun open(url: String, userAgent: String = AccountApi.USER_AGENT): InputStream {
+        val request = try {
+            Request.Builder().url(url).header("User-Agent", userAgent).build()
+        } catch (e: IllegalArgumentException) {
+            throw FriendlyException("That link doesn't look right. It usually starts with http://", e, retryable = false)
+        }
         val response = try {
             http.newCall(request).execute()
-        } catch (e: IllegalArgumentException) {
-            throw FriendlyException("That link doesn't look right. It usually starts with http://", e)
         } catch (e: IOException) {
-            throw FriendlyException("Could not open that link. Please check the internet is working and the link is right.", e)
+            // A connection problem won't be fixed by another app name.
+            throw FriendlyException("Could not open that link. Please check the internet is working and the link is right.", e, retryable = false)
         }
         if (!response.isSuccessful) {
             response.close()
-            throw FriendlyException("The link could not be opened (code ${response.code}). Please check it with your TV provider.")
+            throw FriendlyException(
+                "The link could not be opened (code ${response.code}). Please check it with your TV provider.",
+                detail = "HTTP ${response.code} ($userAgent)",
+            )
         }
         val body = response.body ?: throw FriendlyException("The link sent back nothing.")
         // Guide files are often gzipped (.xml.gz). Peek at the first two bytes to find out.

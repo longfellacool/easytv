@@ -67,7 +67,7 @@ sealed interface Screen {
     data object Starting : Screen
     data object SignIn : Screen
     /** Saved login exists but the channels could not be loaded (internet down, provider down). */
-    data class CannotConnect(val message: String) : Screen
+    data class CannotConnect(val message: String, val detail: String? = null) : Screen
     data object Guide : Screen
     data object Settings : Screen
     data object Sports : Screen
@@ -94,6 +94,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
     private val accountApi = AccountApi(http)
     private val playlistApi = PlaylistApi(http)
     private var login: Login? = store.load()
+    private val connectivity = app.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
 
     var screen by mutableStateOf<Screen>(Screen.Starting)
         private set
@@ -209,27 +210,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
     private var lastUpdateCheck = 0L
     private var lastOffered: UpdateChecker.Update? = null
 
-    init {
-        val saved = login
-        if (saved == null) screen = Screen.SignIn else loadChannels(saved, firstTime = false)
-        checkForUpdate()
-        // Pre-installed add-ons (Cinemeta and Streaming Catalogs), fetched on first start.
-        viewModelScope.launch(Dispatchers.IO) { addonStore.installDefaults(AddonStore.DEFAULT_ADDONS) }
-        viewModelScope.launch {
-            addonStore.addons.collect { list ->
-                addons = list
-                catalogItems.keys.retainAll(list.flatMap { a -> a.catalogs.map { MovieRow(a, it).key } }.toSet())
-            }
-        }
-        viewModelScope.launch {
-            Updater.installFailure.collect { message ->
-                if (message != null) {
-                    update = UpdateState.Problem(message, lastOffered)
-                    Updater.installFailure.value = null
-                }
-            }
-        }
-    }
+
 
     // ==== Sign in ===============================================================================
 
@@ -349,27 +330,70 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         screen = Screen.SignIn
     }
 
+    /** "Trying again (2 of 4)…" while the first connection is being retried; null otherwise. */
+    var connectingNote by mutableStateOf<String?>(null)
+        private set
+    private var loadJob: Job? = null
+
     private fun loadChannels(target: Login, firstTime: Boolean) {
         signingIn = true
         if (!firstTime) screen = Screen.Starting
-        viewModelScope.launch {
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
             try {
-                fetchAndApply(target)
+                // A TV often opens the app before its Wi-Fi has finished connecting, so a
+                // connection problem is retried a few times (waiting longer each time) before
+                // anything is shown. A wrong password or an expired account isn't retried.
+                var attempt = 1
+                while (true) {
+                    try {
+                        fetchAndApply(target)
+                        break
+                    } catch (e: FriendlyException) {
+                        val worthRetrying = e.cause is java.io.IOException || e.retryable
+                        if (!worthRetrying || attempt >= CONNECT_ATTEMPTS) throw e
+                        connectingNote = "Connecting… trying again (${attempt + 1} of $CONNECT_ATTEMPTS)"
+                        delay(attempt * 3_000L)
+                        attempt++
+                    }
+                }
                 if (firstTime && store.providers().none { it.login == target }) store.save(target)
                 syncProviders()
                 login = target
                 goHome()
                 startRefreshLoop()
                 loadPlaylistGuideIfAny(target)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: FriendlyException) {
-                if (firstTime) signInError = e.message else screen = Screen.CannotConnect(e.message.orEmpty())
+                if (firstTime) signInError = e.message + (e.detail?.let { "\n\nDetails: $it" } ?: "")
+                else screen = Screen.CannotConnect(e.message.orEmpty(), e.detail)
             } catch (e: Exception) {
                 val msg = "Something went wrong. Please try again."
-                if (firstTime) signInError = msg else screen = Screen.CannotConnect(msg)
+                val detail = "${e.javaClass.simpleName}: ${e.message.orEmpty().take(160)}"
+                if (firstTime) signInError = "$msg\n\nDetails: $detail" else screen = Screen.CannotConnect(msg, detail)
             } finally {
+                connectingNote = null
                 signingIn = false
             }
         }
+    }
+
+    // When the TV's internet comes back while "Can't connect" is showing, try again by itself.
+    private val networkCallback = object : android.net.ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: android.net.Network) {
+            viewModelScope.launch(Dispatchers.Main) {
+                if (screen is Screen.CannotConnect) {
+                    delay(2_000)
+                    if (screen is Screen.CannotConnect) retry()
+                }
+            }
+        }
+    }
+
+    override fun onCleared() {
+        runCatching { connectivity?.unregisterNetworkCallback(networkCallback) }
+        super.onCleared()
     }
 
     /** Downloads the channel list and groups and puts them on screen. Throws on failure. */
@@ -936,6 +960,30 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         update = UpdateState.Idle
     }
 
+    // Startup runs last, after every property above has been set up.
+    init {
+        val saved = login
+        if (saved == null) screen = Screen.SignIn else loadChannels(saved, firstTime = false)
+        checkForUpdate()
+        runCatching { connectivity?.registerDefaultNetworkCallback(networkCallback) }
+        // Pre-installed add-ons (Cinemeta and Streaming Catalogs), fetched on first start.
+        viewModelScope.launch(Dispatchers.IO) { addonStore.installDefaults(AddonStore.DEFAULT_ADDONS) }
+        viewModelScope.launch {
+            addonStore.addons.collect { list ->
+                addons = list
+                catalogItems.keys.retainAll(list.flatMap { a -> a.catalogs.map { MovieRow(a, it).key } }.toSet())
+            }
+        }
+        viewModelScope.launch {
+            Updater.installFailure.collect { message ->
+                if (message != null) {
+                    update = UpdateState.Problem(message, lastOffered)
+                    Updater.installFailure.value = null
+                }
+            }
+        }
+    }
+
     companion object {
         const val ALL = "__all__"
         const val FAVOURITES = "__favourites__"
@@ -945,6 +993,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         private const val KEY_MODE = "app_mode"
         /** Channels and guide are reloaded this often. */
         val REFRESH_EVERY_MS = TimeUnit.HOURS.toMillis(3)
+        private const val CONNECT_ATTEMPTS = 4
 
         val http: OkHttpClient by lazy {
             OkHttpClient.Builder()

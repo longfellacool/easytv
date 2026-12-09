@@ -66,10 +66,11 @@ class MainActivity : ComponentActivity() {
             EasyTheme {
                 Box(Modifier.fillMaxSize().background(EasyColors.Background)) {
                     when (val screen = vm.screen) {
-                        Screen.Starting -> Message("Getting your channels ready…", busy = true)
+                        Screen.Starting -> Message(vm.connectingNote ?: "Getting your channels ready…", busy = true)
                         Screen.SignIn -> SignInScreen(vm)
                         is Screen.CannotConnect -> Message(
                             text = "Can't connect to your TV service right now.\n\n${screen.message}",
+                            detail = screen.detail?.let { "Details: $it" },
                             button = "Try again",
                             onButton = vm::retry,
                             secondButton = "Settings",
@@ -99,6 +100,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun Message(
     text: String,
+    detail: String? = null,
     busy: Boolean = false,
     button: String? = null,
     onButton: () -> Unit = {},
@@ -121,6 +123,15 @@ private fun Message(
             textAlign = TextAlign.Center,
             modifier = Modifier.widthIn(max = 1000.dp),
         )
+        if (detail != null) {
+            Text(
+                detail,
+                color = EasyColors.SoftText,
+                fontSize = 16.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.widthIn(max = 1000.dp),
+            )
+        }
         if (button != null) {
             BigButton(
                 text = button,
