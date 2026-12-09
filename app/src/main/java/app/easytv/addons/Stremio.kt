@@ -143,18 +143,22 @@ class StremioClient(private val http: OkHttpClient) {
         }
     }
 
-    private fun parseMeta(m: JsonObject): MetaItem? = MetaItem(
-        id = m.text("id") ?: return null,
-        type = m.text("type") ?: "movie",
-        name = m.text("name") ?: return null,
-        poster = m.text("poster"),
-        background = m.text("background"),
-        description = m.text("description"),
-        releaseInfo = m.text("releaseInfo") ?: m.text("year"),
-        rating = m.text("imdbRating"),
-        runtime = m.text("runtime"),
-        genres = m.list("genres") ?: m.list("genre").orEmpty(),
-    )
+    private fun parseMeta(m: JsonObject): MetaItem? {
+        val id = m.text("id") ?: return null
+        val name = m.text("name") ?: return null
+        return MetaItem(
+            id = id,
+            type = m.text("type") ?: "movie",
+            name = name,
+            poster = m.text("poster"),
+            background = m.text("background"),
+            description = m.text("description"),
+            releaseInfo = m.text("releaseInfo") ?: m.text("year"),
+            rating = m.text("imdbRating"),
+            runtime = m.text("runtime"),
+            genres = m.list("genres") ?: m.list("genre").orEmpty(),
+        )
+    }
 
     private fun getJson(url: String): JsonElement? =
         getText(url)?.let { runCatching { json.parseToJsonElement(it) }.getOrNull() }
