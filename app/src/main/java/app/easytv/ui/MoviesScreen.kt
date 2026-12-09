@@ -240,7 +240,9 @@ private fun MovieDetails(vm: TvViewModel, movie: MetaItem) {
                     Spacer(Modifier.height(24.dp))
                     Text("Sources", style = MaterialTheme.typography.headlineSmall)
                     Spacer(Modifier.height(10.dp))
-                    val streams = vm.movieStreams
+                    val all = vm.movieStreams
+                    val streams = all?.filter { it.playable }
+                    val torrents = all?.count { it.isTorrent } ?: 0
                     when {
                         streams == null -> Row(verticalAlignment = Alignment.CenterVertically) {
                             CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
@@ -251,8 +253,17 @@ private fun MovieDetails(vm: TvViewModel, movie: MetaItem) {
                             val back = remember { FocusRequester() }
                             LaunchedEffect(Unit) { awaitFrame(); runCatching { back.requestFocus() } }
                             Text(
-                                "None of your add-ons has a playable source for this movie. Add a source add-on in Settings.",
+                                when {
+                                    torrents > 0 ->
+                                        "Your add-ons found $torrents torrent source${if (torrents == 1) "" else "s"} for this movie, " +
+                                            "but Easy TV can't play torrents. You need an add-on that gives direct web (http) links."
+                                    vm.addons.none { it.resources.any { r -> r.name == "stream" } } ->
+                                        "None of your add-ons provides sources to play. Cinemeta and the streaming catalog only list " +
+                                            "movies — add an add-on that provides sources in Settings."
+                                    else -> "None of your add-ons has a source for this movie."
+                                },
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.widthIn(max = 760.dp),
                             )
                             Spacer(Modifier.height(12.dp))
                             OutlinedButton(onClick = vm::closeMovie, modifier = Modifier.focusRequester(back)) { Text("Back") }
@@ -281,6 +292,13 @@ private fun MovieDetails(vm: TvViewModel, movie: MetaItem) {
                                             )
                                         }
                                     }
+                                }
+                                if (torrents > 0) {
+                                    Text(
+                                        "$torrents torrent source${if (torrents == 1) "" else "s"} hidden — Easy TV can't play torrents.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
                                 }
                             }
                         }

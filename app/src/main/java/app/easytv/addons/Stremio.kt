@@ -62,8 +62,16 @@ data class MetaItem(
     val genres: List<String>,
 )
 
-/** A playable source for a title. */
-data class StreamOption(val url: String, val title: String, val addonName: String, val headers: Map<String, String>)
+/** A source for a title. Torrent sources are listed (to explain why there's nothing to play) but can't be played. */
+data class StreamOption(
+    val url: String,
+    val title: String,
+    val addonName: String,
+    val headers: Map<String, String>,
+    val isTorrent: Boolean = false,
+) {
+    val playable: Boolean get() = !isTorrent && url.startsWith("http")
+}
 
 /**
  * Talks to Stremio add-ons over their plain HTTP protocol (manifest, catalog, meta, stream),
@@ -133,13 +141,15 @@ class StremioClient(private val http: OkHttpClient) {
         val o = getJson("${addon.base}/stream/$type/${enc(id)}.json") as? JsonObject ?: return emptyList()
         return (o["streams"] as? JsonArray).orEmpty().mapNotNull { el ->
             val s = el as? JsonObject ?: return@mapNotNull null
-            val url = s.text("url")?.takeIf { it.startsWith("http") } ?: return@mapNotNull null // torrent-only: skipped
+            val url = s.text("url")?.takeIf { it.startsWith("http") }
+            val torrent = url == null && s.text("infoHash") != null
+            if (url == null && !torrent) return@mapNotNull null // external links and the like
             val label = listOfNotNull(s.text("name"), s.text("title") ?: s.text("description"))
                 .joinToString(" · ") { it.replace('\n', ' ').trim() }
                 .ifBlank { "Stream" }
             val headers = (((s["behaviorHints"] as? JsonObject)?.get("proxyHeaders") as? JsonObject)?.get("request") as? JsonObject)
                 ?.mapNotNull { (k, v) -> (v as? JsonPrimitive)?.contentOrNull?.let { k to it } }?.toMap().orEmpty()
-            StreamOption(url, label, addon.name, headers)
+            StreamOption(url.orEmpty(), label, addon.name, headers, isTorrent = torrent)
         }
     }
 
