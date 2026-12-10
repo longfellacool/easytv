@@ -69,6 +69,32 @@ class AddonStore(context: Context, private val client: StremioClient) {
         prefs.edit().putStringSet(KEY_DEFAULTS_DONE, done).apply()
     }
 
+    /** The add-ons, for copying to another device. */
+    fun exportForLink(): JsonObject = JsonObject(
+        mapOf(
+            "addons" to JsonArray(savedEntries().map { (url, text) -> JsonObject(mapOf("url" to JsonPrimitive(url), "manifest" to JsonPrimitive(text))) }),
+            "defaultsDone" to JsonArray(prefs.getStringSet(KEY_DEFAULTS_DONE, emptySet()).orEmpty().map { JsonPrimitive(it) }),
+        ),
+    )
+
+    /** Adds the add-ons another device sent (same link = replaced). Returns how many came over. */
+    @Synchronized
+    fun importFromLink(o: JsonObject): Int {
+        val incoming = (o["addons"] as? JsonArray).orEmpty().mapNotNull { el ->
+            val a = el as? JsonObject ?: return@mapNotNull null
+            val url = (a["url"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+            val manifest = (a["manifest"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+            if (client.parseManifest(url, manifest) == null) null else url to manifest
+        }
+        val urls = incoming.map { it.first }.toSet()
+        write(savedEntries().filterNot { it.first in urls } + incoming)
+        // Add-ons the other device removed on purpose shouldn't come back here either.
+        val done = prefs.getStringSet(KEY_DEFAULTS_DONE, emptySet()).orEmpty() +
+            (o["defaultsDone"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+        prefs.edit().putStringSet(KEY_DEFAULTS_DONE, done).apply()
+        return incoming.size
+    }
+
     private fun savedEntries(): List<Pair<String, String>> {
         val raw = prefs.getString(KEY, null) ?: return emptyList()
         val array = runCatching { Json.parseToJsonElement(raw) as? JsonArray }.getOrNull() ?: return emptyList()

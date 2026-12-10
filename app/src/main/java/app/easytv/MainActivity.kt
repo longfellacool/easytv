@@ -78,6 +78,7 @@ class MainActivity : ComponentActivity() {
                         )
                         Screen.Guide -> GuideScreen(vm)
                         Screen.Settings -> SettingsScreen(vm)
+                        Screen.LinkReceive -> app.easytv.ui.LinkReceiveScreen(vm)
                         Screen.Sports -> SportsHubScreen(vm)
                         Screen.Movies -> MoviesScreen(vm)
                         is Screen.WatchingMovie -> MoviePlayerScreen(screen.title, screen.stream, vm)

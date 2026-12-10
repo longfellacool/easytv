@@ -124,6 +124,53 @@ class LoginStore(context: Context) {
         get() = prefs.getString(KEY_LAST_CATEGORY, null)
         set(value) = prefs.edit().putString(KEY_LAST_CATEGORY, value).apply()
 
+    // ---- Linking another device ----------------------------------------------------------------
+
+    /** Everything about the providers, for copying to another device. */
+    fun exportForLink(): JsonObject {
+        val list = providers()
+        fun sets(prefix: String) = JsonObject(
+            list.associate { p ->
+                p.id to JsonArray(prefs.getStringSet("$prefix${p.id}", emptySet()).orEmpty().map { JsonPrimitive(it) })
+            },
+        )
+        val raw = prefs.getString(KEY_PROVIDERS, null)
+        return JsonObject(
+            mapOf(
+                "providers" to (raw?.let { runCatching { Json.parseToJsonElement(it) }.getOrNull() } ?: JsonArray(emptyList())),
+                "active" to JsonPrimitive(active()?.id ?: ""),
+                "favourites" to sets("fav_"),
+                "hidden" to sets("hidden_"),
+            ),
+        )
+    }
+
+    /**
+     * Takes in what another device sent: its providers are added (or replace ones with the same
+     * id), with their favourites and hidden groups, and its provider in use becomes this one's.
+     * Returns how many providers came over.
+     */
+    fun importFromLink(o: JsonObject): Int {
+        val incoming = (o["providers"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
+        if (incoming.isEmpty()) return 0
+        val ids = incoming.mapNotNull { (it["id"] as? JsonPrimitive)?.contentOrNull }.toSet()
+        val mine = (prefs.getString(KEY_PROVIDERS, null)?.let { runCatching { Json.parseToJsonElement(it) as? JsonArray }.getOrNull() }
+            .orEmpty()).mapNotNull { it as? JsonObject }
+            .filter { (it["id"] as? JsonPrimitive)?.contentOrNull !in ids }
+        val edit = prefs.edit().putString(KEY_PROVIDERS, JsonArray(mine + incoming).toString())
+        for ((key, prefix) in listOf("favourites" to "fav_", "hidden" to "hidden_")) {
+            (o[key] as? JsonObject)?.forEach { (pid, v) ->
+                edit.putStringSet("$prefix$pid", (v as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.toSet())
+            }
+        }
+        (o["active"] as? JsonPrimitive)?.contentOrNull?.takeIf { it in ids }?.let {
+            edit.putString(KEY_ACTIVE, it).remove(KEY_LAST_CHANNEL).remove(KEY_LAST_CATEGORY)
+        }
+        edit.putBoolean(KEY_PRESET_EZPZ, true) // the sender's own Server IP setting wins
+        edit.apply()
+        return incoming.size
+    }
+
     // ---- Plumbing -----------------------------------------------------------------------------
 
     private fun write(list: List<Provider>) {

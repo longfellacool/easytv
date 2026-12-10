@@ -70,6 +70,8 @@ sealed interface Screen {
     data class CannotConnect(val message: String, val detail: String? = null) : Screen
     data object Guide : Screen
     data object Settings : Screen
+    /** This device is waiting to receive everything from another device. */
+    data object LinkReceive : Screen
     data object Sports : Screen
     data object Movies : Screen
     data class WatchingMovie(val title: String, val stream: StreamOption) : Screen
@@ -265,6 +267,52 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
     private fun syncProviders() {
         providers = store.providers()
         activeProviderId = store.active()?.id
+    }
+
+    // ==== Linking another device ================================================================
+
+    /** Where to go back to when the receiving screen is closed without linking. */
+    private var beforeLink: Screen = Screen.SignIn
+
+    fun openLinkReceive() {
+        beforeLink = screen
+        screen = Screen.LinkReceive
+    }
+
+    fun closeLinkReceive() {
+        screen = beforeLink
+    }
+
+    /** Everything this device has: providers, favourites, hidden groups and add-ons. */
+    fun linkBundle(): kotlinx.serialization.json.JsonObject = kotlinx.serialization.json.JsonObject(
+        mapOf(
+            "version" to kotlinx.serialization.json.JsonPrimitive(1),
+            "from" to kotlinx.serialization.json.JsonPrimitive(app.easytv.link.LinkReceiver.deviceName()),
+            "logins" to store.exportForLink(),
+            "addons" to addonStore.exportForLink(),
+        ),
+    )
+
+    /**
+     * Takes in everything another device sent (runs on the receiving server's thread), then
+     * opens the TV guide with it. Returns a summary for the screen.
+     */
+    fun receiveLink(bundle: kotlinx.serialization.json.JsonObject): String {
+        val providers = (bundle["logins"] as? kotlinx.serialization.json.JsonObject)?.let { store.importFromLink(it) } ?: 0
+        val addonCount = (bundle["addons"] as? kotlinx.serialization.json.JsonObject)?.let { addonStore.importFromLink(it) } ?: 0
+        val from = (bundle["from"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: "the other device"
+        viewModelScope.launch(Dispatchers.Main) {
+            delay(2_500) // let the "All set" message be read
+            syncProviders()
+            val target = store.load()
+            if (target != null) {
+                login = target
+                loadChannels(target, firstTime = false)
+            } else {
+                screen = beforeLink
+            }
+        }
+        return "Copied from $from: $providers provider${if (providers == 1) "" else "s"} and $addonCount add-on${if (addonCount == 1) "" else "s"}."
     }
 
     // ==== Settings ==============================================================================

@@ -230,6 +230,9 @@ private fun AddProviderForm(vm: TvViewModel, onUsePhone: () -> Unit) {
                 OutlinedButton(onClick = onUsePhone) { Text("Use my phone instead") }
             }
 
+            Spacer(Modifier.height(16.dp))
+            OutlinedButton(onClick = vm::openLinkReceive) { Text("Link from another device (copy everything)") }
+
             Spacer(Modifier.height(28.dp))
             Text(
                 "Your provider details are stored on this device only. Easy TV has no account system and no server of its own — nothing you type here is sent anywhere except to your provider.",
@@ -395,7 +398,10 @@ private fun Listening(vm: TvViewModel, session: PairingServer.Session, onCancel:
             Text(session.shortUrl, style = MaterialTheme.typography.titleLarge)
 
             Spacer(Modifier.height(32.dp))
-            OutlinedButton(onClick = onCancel) { Text("Type it on the TV instead") }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedButton(onClick = onCancel) { Text("Type it on the TV instead") }
+                OutlinedButton(onClick = vm::openLinkReceive) { Text("Link from another device") }
+            }
         }
     }
 }
