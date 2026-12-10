@@ -101,7 +101,9 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- Sign-in screen ----
     var appMode by mutableStateOf(
-        settings.getString(KEY_MODE, null)?.let { runCatching { AppMode.valueOf(it) }.getOrNull() }
+        // The phone and tablet app is always laid out for touch.
+        if (BuildConfig.IS_MOBILE) AppMode.PHONE
+        else settings.getString(KEY_MODE, null)?.let { runCatching { AppMode.valueOf(it) }.getOrNull() }
             ?: if (isTelevision(app)) AppMode.TV else AppMode.PHONE,
     )
         private set

@@ -91,6 +91,13 @@ fun SportsHubScreen(vm: TvViewModel) {
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         HomeMenu(HomeTab.SPORTS, onGuide = vm::openGuide, onSports = {}, onMovies = vm::openMovies, onSettings = vm::openSettings)
+        if (isCompactScreen()) {
+            // Phone: groups as a row of chips above the list.
+            Column(Modifier.fillMaxSize()) {
+                LeagueChips(vm, games, fightsThatDay, live, upcomingFights)
+                GamesPane(vm, games, shown, isFightView, onPick = { picking = it }, Modifier.fillMaxSize().padding(horizontal = 10.dp))
+            }
+        } else {
         Row(Modifier.fillMaxSize()) {
             // ---- League rail ----
             LazyColumn(
@@ -140,23 +147,8 @@ fun SportsHubScreen(vm: TvViewModel) {
             }
 
             // ---- Games ----
-            Column(Modifier.weight(1f).padding(horizontal = 16.dp)) {
-                if (isFightView) FightsBar(vm) else DayBar(vm)
-                when {
-                    vm.sportsLoading && games.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
-                    }
-                    vm.sportsError != null && games.isEmpty() -> Message(vm.sportsError.orEmpty())
-                    shown.isEmpty() -> Message(
-                        when {
-                            vm.sportsFilter == TvViewModel.SPORTS_LIVE -> "No games are live right now."
-                            isFightView -> "No fights found in the next few weeks."
-                            else -> "No games on this day."
-                        },
-                    )
-                    else -> GameList(vm, shown, onPick = { picking = it })
-                }
-            }
+            GamesPane(vm, games, shown, isFightView, onPick = { picking = it }, Modifier.weight(1f).padding(horizontal = 16.dp))
+        }
         }
     }
 
@@ -167,6 +159,60 @@ fun SportsHubScreen(vm: TvViewModel) {
             onWatch = { picking = null; vm.watch(it.channel) },
             onClose = { picking = null },
         )
+    }
+}
+
+/** The list of games (or fights) with its day / refresh bar, and the empty and loading states. */
+@Composable
+private fun GamesPane(
+    vm: TvViewModel,
+    games: List<Game>,
+    shown: List<Game>,
+    isFightView: Boolean,
+    onPick: (Game) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier) {
+        if (isFightView) FightsBar(vm) else DayBar(vm)
+        when {
+            vm.sportsLoading && games.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+            vm.sportsError != null && games.isEmpty() -> Message(vm.sportsError.orEmpty())
+            shown.isEmpty() -> Message(
+                when {
+                    vm.sportsFilter == TvViewModel.SPORTS_LIVE -> "No games are live right now."
+                    isFightView -> "No fights found in the next few weeks."
+                    else -> "No games on this day."
+                },
+            )
+            else -> GameList(vm, shown, onPick = onPick)
+        }
+    }
+}
+
+/** Phone layout: Live now, All games, each league, then the fight groups, as chips. */
+@Composable
+private fun LeagueChips(vm: TvViewModel, games: List<Game>, fightsThatDay: List<Game>, live: Int, upcomingFights: List<Game>) {
+    val counts = games.groupingBy { it.league.id }.eachCount()
+    val chips = buildList {
+        add(TvViewModel.SPORTS_LIVE to "● Live ($live)")
+        add(TvViewModel.SPORTS_ALL to "All (${games.size + fightsThatDay.size})")
+        DefaultLeagues.filter { (counts[it.id] ?: 0) > 0 }.forEach { add(it.id to "${it.shortName} (${counts[it.id]})") }
+        add(TvViewModel.SPORTS_FIGHTS to "🥊 Fights (${upcomingFights.size})")
+        FightLeagues.forEach { l -> add(l.id to "${l.name} (${upcomingFights.count { it.league.id == l.id }})") }
+    }
+    androidx.compose.foundation.lazy.LazyRow(
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        items(chips, key = { it.first }) { (id, label) ->
+            androidx.compose.material3.FilterChip(
+                selected = vm.sportsFilter == id,
+                onClick = { vm.filterSports(id) },
+                label = { Text(label) },
+            )
+        }
     }
 }
 
@@ -201,6 +247,7 @@ private fun DayBar(vm: TvViewModel) {
 
 @Composable
 private fun GameList(vm: TvViewModel, games: List<Game>, onPick: (Game) -> Unit) {
+    val compact = isCompactScreen()
     val first = remember { FocusRequester() }
     LaunchedEffect(games.firstOrNull()?.key) {
         awaitFrame()
@@ -212,10 +259,10 @@ private fun GameList(vm: TvViewModel, games: List<Game>, onPick: (Game) -> Unit)
     ) {
         items(games, key = { it.key }) { game ->
             val modifier = if (game.key == games.first().key) Modifier.focusRequester(first) else Modifier
-            if (game.isFight) {
-                FightCard(game, vm.sportsMatches[game.key].orEmpty(), onClick = { onPick(game) }, modifier = modifier)
-            } else {
-                GameCard(game, vm.sportsMatches[game.key].orEmpty(), onClick = { onPick(game) }, modifier = modifier)
+            when {
+                compact -> CompactGameCard(game, vm.sportsMatches[game.key].orEmpty(), onClick = { onPick(game) }, modifier = modifier)
+                game.isFight -> FightCard(game, vm.sportsMatches[game.key].orEmpty(), onClick = { onPick(game) }, modifier = modifier)
+                else -> GameCard(game, vm.sportsMatches[game.key].orEmpty(), onClick = { onPick(game) }, modifier = modifier)
             }
         }
     }
@@ -389,6 +436,70 @@ private fun FightCard(game: Game, matches: List<ChannelMatch>, onClick: () -> Un
             } else if (game.state != GameState.POST) {
                 Text("No channel found yet", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+        }
+    }
+}
+
+/** Phone layout of a game or fight: everything stacked so it fits a narrow screen. */
+@Composable
+private fun CompactGameCard(game: Game, matches: List<ChannelMatch>, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val time = rememberTimeFormatter()
+    val shape = RoundedCornerShape(12.dp)
+    Column(
+        modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surface, shape)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
+            .clickable(onClick = onClick)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(game.league.shortName, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.weight(1f))
+            when (game.state) {
+                GameState.LIVE -> Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "LIVE",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Black,
+                        color = Color.White,
+                        modifier = Modifier.background(Color(0xFFD32F2F), RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 1.dp),
+                    )
+                    if (game.statusText.isNotBlank()) {
+                        Spacer(Modifier.width(6.dp))
+                        Text(game.statusText, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+                GameState.PRE -> Text(
+                    (if (game.isFight) shortDate(game.startMillis) + " · " else "") + time(game.startMillis),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+                GameState.POST -> Text(game.statusText.ifBlank { "Final" }, style = MaterialTheme.typography.titleMedium)
+            }
+        }
+        if (game.isFight) {
+            Text(game.eventName ?: game.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (game.home.displayName.isNotBlank() && game.away.displayName.isNotBlank()) {
+                Text("${game.home.displayName} vs ${game.away.displayName}", style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        } else {
+            TeamLine(game.away, game.state)
+            TeamLine(game.home, game.state)
+        }
+        if (game.broadcasts.isNotEmpty()) {
+            Text("TV: " + game.broadcasts.joinToString(", "), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        matches.firstOrNull()?.let { best ->
+            Text(
+                "▶ " + best.channel.name + if (matches.size > 1) "  (+${matches.size - 1} more)" else "",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

@@ -393,7 +393,7 @@ private fun ChannelsSection(vm: TvViewModel) {
     val hidden = vm.categories.filter { it.id in vm.hiddenCategoryIds }
     if (hidden.isEmpty()) {
         Text(
-            "None. To hide a group, hold OK on it for 3 seconds in Live TV.",
+            "None. To hide a group, ${holdWords.lowercase()} on it for 3 seconds in Live TV.",
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -434,7 +434,9 @@ private fun AddonsSection(vm: TvViewModel) {
     Spacer(Modifier.height(12.dp))
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
         Button(onClick = { vm.installAddon(link); link = "" }, enabled = link.isNotBlank() && !vm.addonBusy) { Text("Add add-on") }
-        OutlinedButton(onClick = { showPhone = true }) { Text("Manage from my phone (QR)") }
+        if (!app.easytv.BuildConfig.IS_MOBILE) {
+            OutlinedButton(onClick = { showPhone = true }) { Text("Manage from my phone (QR)") }
+        }
         OutlinedButton(onClick = vm::refreshAddons, enabled = !vm.addonBusy) { Text("Refresh add-ons") }
         if (vm.addons.none { it.manifestUrl == CINEMETA_URL }) {
             OutlinedButton(onClick = { vm.installAddon(CINEMETA_URL) }, enabled = !vm.addonBusy) { Text("Add Cinemeta (free movie listings)") }

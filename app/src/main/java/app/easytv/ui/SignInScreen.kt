@@ -75,7 +75,7 @@ import kotlinx.coroutines.cancel
 @Composable
 fun SignInScreen(vm: TvViewModel) {
     val isTv = vm.appMode == AppMode.TV
-    var usePhone by rememberSaveable { mutableStateOf(isTv) }
+    var usePhone by rememberSaveable { mutableStateOf(isTv && !app.easytv.BuildConfig.IS_MOBILE) }
     // Changing the mode moves the screen with it, like OpenTV.
     var modeAtEntry by remember { mutableStateOf(vm.appMode) }
     LaunchedEffect(vm.appMode) {
@@ -136,8 +136,10 @@ private fun AddProviderForm(vm: TvViewModel, onUsePhone: () -> Unit) {
             )
 
             Spacer(Modifier.height(24.dp))
-            ModeSelector(mode = vm.appMode, onSelect = vm::chooseMode)
-            Spacer(Modifier.height(20.dp))
+            if (!app.easytv.BuildConfig.IS_MOBILE) {
+                ModeSelector(mode = vm.appMode, onSelect = vm::chooseMode)
+                Spacer(Modifier.height(20.dp))
+            }
 
             Row(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -219,7 +221,7 @@ private fun AddProviderForm(vm: TvViewModel, onUsePhone: () -> Unit) {
                 }
             }
 
-            if (vm.appMode == AppMode.TV) {
+            if (vm.appMode == AppMode.TV && !app.easytv.BuildConfig.IS_MOBILE) {
                 Spacer(Modifier.height(20.dp))
                 OutlinedButton(onClick = onUsePhone) { Text("Use my phone instead") }
             }

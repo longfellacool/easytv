@@ -23,6 +23,25 @@ android {
         ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") }
     }
 
+    // Two apps from the same code: Easy TV for TVs and Easy TV Mobile for phones and tablets.
+    // They have different package names, so both can be installed and each updates itself.
+    flavorDimensions += "device"
+    productFlavors {
+        create("tv") {
+            dimension = "device"
+            resValue("string", "app_name", "Easy TV")
+            buildConfigField("boolean", "IS_MOBILE", "false")
+            buildConfigField("String", "APK_NAME", "\"EasyTV.apk\"")
+        }
+        create("mobile") {
+            dimension = "device"
+            applicationIdSuffix = ".mobile"
+            resValue("string", "app_name", "Easy TV Mobile")
+            buildConfigField("boolean", "IS_MOBILE", "true")
+            buildConfigField("String", "APK_NAME", "\"EasyTV-Mobile.apk\"")
+        }
+    }
+
     signingConfigs {
         // The permanent key. Android only accepts an update signed with the same key as the
         // installed app, so every build must use this one. Provided by GitHub secrets.

@@ -1,5 +1,18 @@
 # Easy TV
 
+This project builds **two apps** from the same code:
+
+| App | For | Download |
+|---|---|---|
+| **Easy TV** | Android TV, Google TV, Fire TV | `https://github.com/longfellacool/easytv/releases/latest/download/EasyTV.apk` |
+| **Easy TV Mobile** | Android phones and tablets | `https://github.com/longfellacool/easytv/releases/latest/download/EasyTV-Mobile.apk` |
+
+They have different package names, so both can be on the same device, and each one updates
+itself from its own file in every release. Easy TV Mobile has touch layouts for phones held
+upright: a two-row top menu, group chips, stacked game cards and a compact movie page. Videos
+turn sideways and go full screen. The TV-only parts are left out: the phone QR sign-in and
+add-on manager, the TV/phone choice and the Android TV launcher entry.
+
 A very simple, large-print IPTV player for Android TV, Fire TV, phones and tablets.
 It has only three screens: **Sign in → TV Guide → Watch**. It's made for people who find
 technology difficult.

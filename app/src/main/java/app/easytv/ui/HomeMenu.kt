@@ -49,6 +49,10 @@ fun HomeMenu(
 ) {
     val now = rememberNow()
     val time = rememberTimeFormatter()
+    if (isCompactScreen()) {
+        CompactHomeMenu(selected, onGuide, onSports, onMovies, onSettings, time(now), modifier)
+        return
+    }
     Row(
         modifier
             .fillMaxWidth()
@@ -108,5 +112,70 @@ private fun MenuTab(label: String, selected: Boolean, onClick: () -> Unit) {
                 .height(3.dp)
                 .background(yellow, RoundedCornerShape(2.dp)),
         )
+    }
+}
+
+/** True on a phone (or anything narrower than a small tablet), where layouts stack up. */
+@Composable
+fun isCompactScreen(): Boolean = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 600
+
+/**
+ * The phone layout of the main menu: a title row (name, clock, Settings) over three tabs that
+ * share the width equally, so all three fit on a phone held upright.
+ */
+@Composable
+private fun CompactHomeMenu(
+    selected: HomeTab,
+    onGuide: () -> Unit,
+    onSports: () -> Unit,
+    onMovies: () -> Unit,
+    onSettings: () -> Unit,
+    clock: String,
+    modifier: Modifier,
+) {
+    val yellow = MaterialTheme.colorScheme.primary
+    Column(modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("EASY TV", color = yellow, fontWeight = FontWeight.Black, fontSize = 20.sp, letterSpacing = 1.sp)
+            Spacer(Modifier.weight(1f))
+            Text(clock, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onBackground)
+            IconButton(onClick = onSettings) {
+                Icon(Icons.Filled.Settings, contentDescription = "Settings", tint = MaterialTheme.colorScheme.onBackground)
+            }
+        }
+        Row(Modifier.fillMaxWidth()) {
+            listOf(
+                Triple("TV GUIDE", HomeTab.GUIDE, onGuide),
+                Triple("SPORTS", HomeTab.SPORTS, onSports),
+                Triple("MOVIES", HomeTab.MOVIES, onMovies),
+            ).forEach { (label, tab, onClick) ->
+                val isSelected = tab == selected
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .clickable(onClick = onClick)
+                        .padding(top = 10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        label,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.5.sp,
+                        color = if (isSelected) yellow else MaterialTheme.colorScheme.onBackground,
+                    )
+                    Box(
+                        Modifier
+                            .padding(top = 8.dp)
+                            .fillMaxWidth()
+                            .height(3.dp)
+                            .background(if (isSelected) yellow else MaterialTheme.colorScheme.outlineVariant),
+                    )
+                }
+            }
+        }
     }
 }

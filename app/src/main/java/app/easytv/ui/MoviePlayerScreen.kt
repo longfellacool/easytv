@@ -95,6 +95,7 @@ fun MoviePlayerScreen(title: String, stream: StreamOption, vm: TvViewModel) {
         onDispose { player.removeListener(listener); player.release() }
     }
     PauseWhenInBackground(player)
+    FullScreenVideo()
     BackHandler { vm.stopMovie() }
 
     // The "trying another source" note fades after a few seconds.

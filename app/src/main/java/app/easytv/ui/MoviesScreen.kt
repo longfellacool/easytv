@@ -293,6 +293,10 @@ private fun TitlePage(vm: TvViewModel, title: MetaItem) {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
             AsyncImage(model = title.background, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Color(0xF2000000), Color(0xCC000000), Color(0x66000000)))))
+            if (isCompactScreen()) {
+                CompactTitlePage(vm, title)
+                return@Box
+            }
             Row(Modifier.fillMaxSize().padding(40.dp), horizontalArrangement = Arrangement.spacedBy(32.dp)) {
                 AsyncImage(
                     model = title.poster,
@@ -323,6 +327,41 @@ private fun TitlePage(vm: TvViewModel, title: MetaItem) {
                 }
             }
         }
+    }
+}
+
+/** Phone layout of a title page: small poster beside the name, everything else below it. */
+@Composable
+private fun CompactTitlePage(vm: TvViewModel, title: MetaItem) {
+    Column(Modifier.fillMaxSize().background(Color(0xCC000000)).verticalScroll(rememberScrollState()).padding(16.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            AsyncImage(
+                model = title.poster,
+                contentDescription = title.name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.size(width = 110.dp, height = 165.dp).clip(RoundedCornerShape(10.dp)),
+            )
+            Column(Modifier.weight(1f)) {
+                Text(title.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                val facts = listOfNotNull(if (title.isSeries) "TV show" else null, title.releaseInfo, title.runtime, title.rating?.let { "★ $it" }).joinToString("  ")
+                if (facts.isNotBlank()) Text(facts, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary)
+                if (title.genres.isNotEmpty()) {
+                    Text(title.genres.joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+        title.description?.let {
+            Spacer(Modifier.height(12.dp))
+            Text(it, style = MaterialTheme.typography.bodyLarge)
+        }
+        Spacer(Modifier.height(18.dp))
+        PlayStatus(vm, showPlayButton = !title.isSeries)
+        if (title.isSeries) {
+            Spacer(Modifier.height(16.dp))
+            Episodes(vm, title)
+        }
+        Spacer(Modifier.height(12.dp))
+        OutlinedButton(onClick = vm::closeMovie) { Text("Back") }
     }
 }
 

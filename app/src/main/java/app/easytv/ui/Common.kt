@@ -330,3 +330,38 @@ fun ChoiceDialog(
         },
     )
 }
+
+/**
+ * Phone and tablet app only: while a video is on screen, turn sideways (landscape) and hide the
+ * status and navigation bars; put both back afterwards. Swiping from an edge shows the bars.
+ */
+@Composable
+fun FullScreenVideo() {
+    if (!app.easytv.BuildConfig.IS_MOBILE) return
+    val context = LocalContext.current
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        val activity = context.findActivity()
+        if (activity == null) {
+            onDispose { }
+        } else {
+            val before = activity.requestedOrientation
+            activity.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            val bars = androidx.core.view.WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+            bars.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            bars.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            onDispose {
+                bars.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+                activity.requestedOrientation = before
+            }
+        }
+    }
+}
+
+private tailrec fun android.content.Context.findActivity(): android.app.Activity? = when (this) {
+    is android.app.Activity -> this
+    is android.content.ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+/** "Hold OK" on a TV, "Press and hold" on a phone or tablet. */
+val holdWords: String get() = if (app.easytv.BuildConfig.IS_MOBILE) "Press and hold" else "Hold OK"

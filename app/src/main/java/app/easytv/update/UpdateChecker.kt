@@ -48,7 +48,8 @@ class UpdateChecker(private val http: OkHttpClient) {
 
                 val asset = (release["assets"] as? JsonArray)
                     ?.mapNotNull { it as? JsonObject }
-                    ?.firstOrNull { it["name"].text?.endsWith(".apk", ignoreCase = true) == true }
+                    // Each release carries both apps; pick this app's own file.
+                    ?.firstOrNull { it["name"].text.equals(BuildConfig.APK_NAME, ignoreCase = true) }
                     ?: return@runCatching null
                 Update(
                     build = build,

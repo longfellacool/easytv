@@ -217,7 +217,7 @@ private fun WideGuide(
                 }
                 item(key = "hold-hint") {
                     Text(
-                        "Hold OK on a group for 3 seconds to hide it.",
+                        "$holdWords on a group for 3 seconds to hide it.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -236,7 +236,7 @@ private fun WideGuide(
             if (rows.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
-                        if (vm.selectedCategoryId == TvViewModel.FAVOURITES) "No favourites yet. Hold OK on a channel for 3 seconds to add it."
+                        if (vm.selectedCategoryId == TvViewModel.FAVOURITES) "No favourites yet. $holdWords on a channel for 3 seconds to add it."
                         else "No channels in this group",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -472,7 +472,7 @@ private fun GuidePreview(
             info?.next?.let { next ->
                 Spacer(Modifier.weight(1f))
                 Text(
-                    "Hold OK for 3 seconds to add to Favourites",
+                    "$holdWords for 3 seconds to add to Favourites",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.primary,
                 )

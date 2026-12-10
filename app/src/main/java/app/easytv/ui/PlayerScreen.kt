@@ -100,6 +100,7 @@ fun PlayerScreen(channel: Channel, vm: TvViewModel) {
     }
     DisposableEffect(Unit) { onDispose { player.release() } }
     PauseWhenInBackground(player)
+    FullScreenVideo()
 
     // A new channel: fresh retry count, and show its name like a real TV does.
     LaunchedEffect(channel.id) {

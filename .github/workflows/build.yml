@@ -41,10 +41,12 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew assembleRelease --no-configuration-cache --stacktrace
-          cp app/build/outputs/apk/release/app-release.apk EasyTV.apk
+          ./gradlew assembleTvRelease assembleMobileRelease --no-configuration-cache --stacktrace
+          cp app/build/outputs/apk/tv/release/app-tv-release.apk EasyTV.apk
+          cp app/build/outputs/apk/mobile/release/app-mobile-release.apk EasyTV-Mobile.apk
 
-      - name: Publish the release
+      # The TV app is uploaded first: TV versions before 1.16 install the first .apk they find.
+      - name: Publish the release (TV app)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ github.run_number }}
@@ -52,3 +54,9 @@ jobs:
           body: ${{ github.event.head_commit.message }}
           make_latest: true
           files: EasyTV.apk
+
+      - name: Add the phone and tablet app to the release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ github.run_number }}
+          files: EasyTV-Mobile.apk

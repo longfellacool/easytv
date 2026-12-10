@@ -12,8 +12,7 @@
     <!-- Android 12+: lets a self-update skip the confirmation screen where the system allows it. -->
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
 
-    <!-- One APK for phones, tablets, Android TV and Fire TV (same approach as OpenTV). -->
-    <uses-feature android:name="android.software.leanback" android:required="false" />
+    <!-- TV-only parts (leanback launcher, banner, landscape) are added by src/tv/AndroidManifest.xml. -->
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
 
     <!--
@@ -22,7 +21,6 @@
     -->
     <application
         android:allowBackup="false"
-        android:banner="@drawable/banner"
         android:icon="@drawable/ic_launcher"
         android:label="@string/app_name"
         android:largeHeap="true"
@@ -35,16 +33,11 @@
             android:exported="true"
             android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
             android:launchMode="singleTask"
-            android:screenOrientation="sensorLandscape"
             android:windowSoftInputMode="adjustResize">
 
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
         </activity>
 
