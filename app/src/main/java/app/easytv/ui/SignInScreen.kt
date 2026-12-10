@@ -28,6 +28,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -54,6 +56,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -113,6 +116,7 @@ private fun AddProviderForm(vm: TvViewModel, onUsePhone: () -> Unit) {
     var playlist by rememberSaveable { mutableStateOf(false) }
     var url by rememberSaveable { mutableStateOf("") }
     var username by rememberSaveable { mutableStateOf("") }
+    var showPassword by rememberSaveable { mutableStateOf(false) }
     var password by rememberSaveable { mutableStateOf("") }
 
     fun draft(): Login = if (playlist) Login.Playlist(url.trim()) else Login.Account(url.trim(), username.trim(), password.trim())
@@ -181,9 +185,9 @@ private fun AddProviderForm(vm: TvViewModel, onUsePhone: () -> Unit) {
                     value = password,
                     onValueChange = { password = it },
                     label = { Text("Password") },
-                    trailingIcon = { PasteButton { password += it } },
+                    trailingIcon = { PasswordIcons(showPassword, onToggle = { showPassword = !showPassword }, onPaste = { password += it }) },
                     singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
+                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -252,6 +256,25 @@ private fun ModeSelector(mode: AppMode, onSelect: (AppMode) -> Unit, modifier: M
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+}
+
+/**
+ * The password box's buttons: on the phone and tablet app an eye to show or hide what's typed,
+ * then paste. The TV app keeps just paste.
+ */
+@Composable
+internal fun PasswordIcons(shown: Boolean, onToggle: () -> Unit, onPaste: (String) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (app.easytv.BuildConfig.IS_MOBILE) {
+            IconButton(onClick = onToggle) {
+                Icon(
+                    if (shown) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                    contentDescription = if (shown) "Hide password" else "Show password",
+                )
+            }
+        }
+        PasteButton(onPaste)
     }
 }
 

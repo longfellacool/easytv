@@ -14,6 +14,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -207,7 +208,25 @@ fun PlayerScreen(channel: Channel, vm: TvViewModel) {
             .focusable()
             .pointerInput(Unit) {
                 detectTapGestures { if (showBanner) showBanner = false else revealBanner() }
-            },
+            }
+            .then(
+                // Phone and tablet app: swipe up for the next channel, down for the previous one.
+                if (app.easytv.BuildConfig.IS_MOBILE) {
+                    Modifier.pointerInput(Unit) {
+                        var dragged = 0f
+                        detectVerticalDragGestures(
+                            onDragStart = { dragged = 0f },
+                            onVerticalDrag = { change, amount -> dragged += amount; change.consume() },
+                            onDragEnd = {
+                                val needed = 80.dp.toPx()
+                                if (dragged <= -needed) vm.changeChannel(+1) else if (dragged >= needed) vm.changeChannel(-1)
+                            },
+                        )
+                    }
+                } else {
+                    Modifier
+                },
+            ),
     ) {
         AndroidView(
             factory = { ctx ->

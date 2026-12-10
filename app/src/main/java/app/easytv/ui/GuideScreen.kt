@@ -125,8 +125,12 @@ fun GuideScreen(vm: TvViewModel) {
         val fav = vm.isFavourite(channel)
         ChoiceDialog(
             title = channel.name,
-            message = if (fav) "Remove this channel from your Favourites?" else "Add this channel to your Favourites?",
-            confirm = if (fav) "Remove from Favourites" else "★  Add to Favourites",
+            message = if (fav) "Remove this channel from your Favourites?" else "Save this channel to your Favourites?",
+            confirm = when {
+                fav -> "Remove from Favourites"
+                app.easytv.BuildConfig.IS_MOBILE -> "★  Save to Favourites"
+                else -> "★  Add to Favourites"
+            },
             onConfirm = { vm.toggleFavourite(channel); favouriteAsk = null },
             onDismiss = { favouriteAsk = null },
         )
@@ -217,7 +221,7 @@ private fun WideGuide(
                 }
                 item(key = "hold-hint") {
                     Text(
-                        "$holdWords on a group for 3 seconds to hide it.",
+                        "$holdWords on a group for $holdSecondsText to hide it.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -236,7 +240,7 @@ private fun WideGuide(
             if (rows.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
-                        if (vm.selectedCategoryId == TvViewModel.FAVOURITES) "No favourites yet. $holdWords on a channel for 3 seconds to add it."
+                        if (vm.selectedCategoryId == TvViewModel.FAVOURITES) "No favourites yet. $holdWords on a channel for $holdSecondsText to add it."
                         else "No channels in this group",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -472,7 +476,7 @@ private fun GuidePreview(
             info?.next?.let { next ->
                 Spacer(Modifier.weight(1f))
                 Text(
-                    "$holdWords for 3 seconds to add to Favourites",
+                    "$holdWords for $holdSecondsText to add to Favourites",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -777,6 +781,12 @@ private fun CompactGuide(vm: TvViewModel, now: Long, onHoldChannel: (Channel) ->
             }
             item { FilterChip(selected = false, onClick = vm::openSettings, label = { Text("⚙ Settings") }) }
         }
+        Text(
+            "Tap a channel to watch. $holdWords for $holdSecondsText to save it to Favourites.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+        )
         LazyColumn(
             Modifier.weight(1f).padding(horizontal = 8.dp),
             contentPadding = PaddingValues(vertical = 8.dp),

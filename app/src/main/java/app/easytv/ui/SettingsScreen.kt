@@ -50,6 +50,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.easytv.BuildConfig
@@ -241,6 +242,7 @@ private fun ProviderForm(vm: TvViewModel, existing: Provider?, onDone: () -> Uni
         )
     }
     var username by rememberSaveable { mutableStateOf((old as? Login.Account)?.username ?: "") }
+    var showPassword by rememberSaveable { mutableStateOf(false) }
     var password by rememberSaveable { mutableStateOf((old as? Login.Account)?.password ?: "") }
     var serverIp by rememberSaveable { mutableStateOf(existing?.serverIp ?: "") }
     val ipOk = serverIp.isBlank() || app.easytv.net.ServerDns.isIpAddress(serverIp)
@@ -291,9 +293,9 @@ private fun ProviderForm(vm: TvViewModel, existing: Provider?, onDone: () -> Uni
             value = password,
             onValueChange = { password = it },
             label = { Text("Password") },
-            trailingIcon = { PasteButton { password += it } },
+            trailingIcon = { PasswordIcons(showPassword, onToggle = { showPassword = !showPassword }, onPaste = { password += it }) },
             singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
+            visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             modifier = Modifier.fillMaxWidth(),
         )
@@ -393,7 +395,7 @@ private fun ChannelsSection(vm: TvViewModel) {
     val hidden = vm.categories.filter { it.id in vm.hiddenCategoryIds }
     if (hidden.isEmpty()) {
         Text(
-            "None. To hide a group, ${holdWords.lowercase()} on it for 3 seconds in Live TV.",
+            "None. To hide a group, ${holdWords.lowercase()} on it for $holdSecondsText in Live TV.",
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

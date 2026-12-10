@@ -255,7 +255,7 @@ fun PauseWhenInBackground(player: androidx.media3.common.Player) {
  * `clickable`; the element is made focusable here.
  */
 @Composable
-fun Modifier.clickOrHold(onClick: () -> Unit, onHold: () -> Unit, holdMillis: Long = 3_000): Modifier {
+fun Modifier.clickOrHold(onClick: () -> Unit, onHold: () -> Unit, holdMillis: Long = app.easytv.ui.holdMillis): Modifier {
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val click by androidx.compose.runtime.rememberUpdatedState(onClick)
     val hold by androidx.compose.runtime.rememberUpdatedState(onHold)
@@ -294,17 +294,32 @@ fun Modifier.clickOrHold(onClick: () -> Unit, onHold: () -> Unit, holdMillis: Lo
         .focusable()
         .pointerInput(Unit) {
             awaitEachGesture {
-                awaitFirstDown()
-                val up = withTimeoutOrNull(holdMillis) { waitForUpOrCancellation() }
-                if (up == null) {
-                    hold()
-                    waitForUpOrCancellation()
-                } else {
-                    click()
+                val down = awaitFirstDown()
+                // Three outcomes: lifted (a tap), taken over by a scroll (nothing), or still
+                // pressed when the time is up (a hold). A scroll must never count as a hold:
+                // it ends the press early, which is what wrongly opened the Favourites prompt.
+                val outcome: Any? = withTimeoutOrNull(holdMillis) { waitForUpOrCancellation() ?: ScrollTookOver }
+                when {
+                    outcome == null -> {
+                        val moved = currentEvent.changes.firstOrNull { it.id == down.id }
+                            ?.let { (it.position - down.position).getDistance() > viewConfiguration.touchSlop } ?: true
+                        if (!moved) {
+                            hold()
+                            waitForUpOrCancellation()?.consume() // lifting after a hold isn't also a tap
+                        }
+                    }
+                    outcome === ScrollTookOver -> Unit
+                    else -> click()
                 }
             }
         }
 }
+
+private object ScrollTookOver
+
+/** How long a press has to be held: 2 seconds on a phone or tablet, 3 with a TV remote. */
+val holdMillis: Long get() = if (app.easytv.BuildConfig.IS_MOBILE) 2_000L else 3_000L
+val holdSecondsText: String get() = if (app.easytv.BuildConfig.IS_MOBILE) "2 seconds" else "3 seconds"
 
 /** A plain yes / no question with the safe answer selected first. */
 @Composable
