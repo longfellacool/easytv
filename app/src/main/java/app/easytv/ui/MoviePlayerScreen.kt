@@ -60,7 +60,7 @@ import kotlinx.coroutines.delay
  */
 @OptIn(UnstableApi::class)
 @Composable
-fun MoviePlayerScreen(title: String, stream: StreamOption, vm: TvViewModel) {
+fun MoviePlayerScreen(title: String, stream: StreamOption, startAtMs: Long, vm: TvViewModel) {
     val context = LocalContext.current
     var loading by remember(stream) { mutableStateOf(true) }
     var error by remember(stream) { mutableStateOf<String?>(null) }
@@ -71,7 +71,8 @@ fun MoviePlayerScreen(title: String, stream: StreamOption, vm: TvViewModel) {
             userAgent = stream.headers.entries.firstOrNull { it.key.equals("User-Agent", true) }?.value ?: "EasyTV",
             headers = stream.headers,
         ).apply {
-            setMediaItem(MediaItem.fromUri(stream.url))
+            // Pick up where it was left ("Continue watching").
+            if (startAtMs > 0) setMediaItem(MediaItem.fromUri(stream.url), startAtMs) else setMediaItem(MediaItem.fromUri(stream.url))
             playWhenReady = true
             prepare()
         }
@@ -82,7 +83,7 @@ fun MoviePlayerScreen(title: String, stream: StreamOption, vm: TvViewModel) {
             override fun onPlaybackStateChanged(state: Int) {
                 loading = state == Player.STATE_BUFFERING || state == Player.STATE_IDLE
                 if (state == Player.STATE_READY) { error = null; if (startedAt == 0L) startedAt = System.currentTimeMillis() }
-                if (state == Player.STATE_ENDED) vm.stopMovie()
+                if (state == Player.STATE_ENDED) { vm.markFinished(); vm.stopMovie() }
             }
             override fun onPlayerError(e: PlaybackException) {
                 loading = false
@@ -92,7 +93,19 @@ fun MoviePlayerScreen(title: String, stream: StreamOption, vm: TvViewModel) {
             }
         }
         player.addListener(listener)
-        onDispose { player.removeListener(listener); player.release() }
+        onDispose {
+            player.removeListener(listener)
+            // Remember the spot on the way out (Back, Home, or moving to another source).
+            if (player.playbackState != Player.STATE_ENDED && player.duration > 0) vm.saveMovieProgress(player.currentPosition, player.duration)
+            player.release()
+        }
+    }
+    // ...and every 10 seconds while it plays, in case the TV is switched off at the wall.
+    LaunchedEffect(player) {
+        while (true) {
+            delay(10_000)
+            if (player.isPlaying && player.duration > 0) vm.saveMovieProgress(player.currentPosition, player.duration)
+        }
     }
     PauseWhenInBackground(player)
     FullScreenVideo()

@@ -74,7 +74,9 @@ sealed interface Screen {
     data object LinkReceive : Screen
     data object Sports : Screen
     data object Movies : Screen
-    data class WatchingMovie(val title: String, val stream: StreamOption) : Screen
+    data class WatchingMovie(val title: String, val stream: StreamOption, val startAtMs: Long = 0L) : Screen
+    /** The TV SHOWS tab (the same screen as Movies, showing TV shows). */
+    data object Shows : Screen
     data class Watching(val channel: Channel) : Screen
 }
 
@@ -82,7 +84,7 @@ sealed interface Screen {
 enum class AppMode { TV, PHONE }
 
 /** The two parts of the main menu. */
-enum class HomeTab { GUIDE, SPORTS, MOVIES }
+enum class HomeTab { GUIDE, SPORTS, MOVIES, SHOWS }
 
 /** One row on the Movies tab: a catalog from one add-on. */
 data class MovieRow(val addon: Addon, val catalog: AddonCatalog) {
@@ -290,6 +292,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
             "from" to kotlinx.serialization.json.JsonPrimitive(app.easytv.link.LinkReceiver.deviceName()),
             "logins" to store.exportForLink(),
             "addons" to addonStore.exportForLink(),
+            "watching" to watchStore.exportForLink(),
         ),
     )
 
@@ -300,6 +303,8 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
     fun receiveLink(bundle: kotlinx.serialization.json.JsonObject): String {
         val providers = (bundle["logins"] as? kotlinx.serialization.json.JsonObject)?.let { store.importFromLink(it) } ?: 0
         val addonCount = (bundle["addons"] as? kotlinx.serialization.json.JsonObject)?.let { addonStore.importFromLink(it) } ?: 0
+        (bundle["watching"] as? kotlinx.serialization.json.JsonObject)?.let { watchStore.importFromLink(it) }
+        viewModelScope.launch(Dispatchers.Main) { continueWatching = watchStore.entries() }
         val from = (bundle["from"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: "the other device"
         viewModelScope.launch(Dispatchers.Main) {
             delay(2_500) // let the "All set" message be read
@@ -656,6 +661,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         when (homeTab) {
             HomeTab.SPORTS -> openSports()
             HomeTab.MOVIES -> openMovies()
+            HomeTab.SHOWS -> openShows()
             HomeTab.GUIDE -> openGuide()
         }
     }
@@ -668,12 +674,106 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         screen = Screen.Movies
     }
 
-    /** Every movie list, then every TV show list, the installed add-ons offer. */
+    fun openShows() {
+        homeTab = HomeTab.SHOWS
+        stopSportsPoll()
+        screen = Screen.Shows
+    }
+
+    /** The Movies or TV Shows screen, whichever of the two was open. */
+    private val mediaScreen: Screen get() = if (homeTab == HomeTab.SHOWS) Screen.Shows else Screen.Movies
+
+    /** The movie lists (Movies tab) or TV show lists (TV Shows tab) the installed add-ons offer. */
+    fun catalogRows(series: Boolean): List<MovieRow> = addons.flatMap { a ->
+        a.catalogs.filter { !it.needsInput && it.type == (if (series) "series" else "movie") }.map { MovieRow(a, it) }
+    }
+
+    /** Every movie list, then every TV show list. */
     val movieRows: List<MovieRow>
-        get() {
-            val rows = addons.flatMap { a -> a.catalogs.filter { !it.needsInput && (it.type == "movie" || it.type == "series") }.map { MovieRow(a, it) } }
-            return rows.filter { it.catalog.type == "movie" } + rows.filter { it.catalog.type == "series" }
+        get() = catalogRows(series = false) + catalogRows(series = true)
+
+    // ---- Continue watching ----
+
+    private val watchStore = app.easytv.addons.WatchProgressStore(app)
+
+    /** Movies and TV shows you've started, newest first. */
+    var continueWatching by mutableStateOf(watchStore.entries())
+        private set
+
+    /** Where you stopped in a movie or episode (position, length), or null. */
+    fun watchedSpot(videoId: String): Pair<Long, Long>? = watchStore.spot(videoId)
+
+    /** The show's entry in "Continue watching" (the episode you're up to), if any. */
+    fun continueFor(item: MetaItem): app.easytv.addons.WatchEntry? = continueWatching.firstOrNull { it.titleId == item.id && it.type == item.type }
+
+    fun removeFromContinue(entry: app.easytv.addons.WatchEntry) {
+        watchStore.remove(entry.key)
+        continueWatching = watchStore.entries()
+    }
+
+    /** Picks up a "Continue watching" title where it was left. */
+    fun resume(entry: app.easytv.addons.WatchEntry) {
+        val item = MetaItem(entry.titleId, entry.type, entry.name, entry.poster, entry.background, null, null, null, null, emptyList())
+        openMovie(item, autoPlay = false)
+        val start = if (entry.durationMs > 0 && entry.positionMs < entry.durationMs - 60_000) entry.positionMs else 0L
+        playing = Playing(item, entry.videoId, entry.episodeLabel)
+        play(entry.type, entry.videoId, if (entry.isSeries) "${entry.name} · ${entry.episodeLabel ?: ""}" else entry.name, start)
+    }
+
+    /** What's playing now, so its spot can be remembered. */
+    private data class Playing(val item: MetaItem, val videoId: String, val episodeLabel: String?)
+    private var playing: Playing? = null
+
+    /** Called by the player every few seconds and when it closes. */
+    fun saveMovieProgress(positionMs: Long, durationMs: Long) {
+        val p = playing ?: return
+        if (durationMs <= 0 || positionMs < 30_000) return
+        if (positionMs >= durationMs * 0.93 || durationMs - positionMs < 90_000) {
+            markFinished()
+            return
         }
+        val item = selectedMovie?.takeIf { it.id == p.item.id } ?: p.item
+        watchStore.save(
+            app.easytv.addons.WatchEntry(
+                titleId = item.id, type = item.type, name = item.name, poster = item.poster, background = item.background,
+                videoId = p.videoId, episodeLabel = p.episodeLabel, positionMs = positionMs, durationMs = durationMs,
+                updatedAt = System.currentTimeMillis(),
+            ),
+        )
+        continueWatching = watchStore.entries()
+    }
+
+    /** Watched to the end: a movie leaves the list; a show moves on to its next episode. */
+    fun markFinished() {
+        val p = playing ?: return
+        val item = selectedMovie?.takeIf { it.id == p.item.id } ?: p.item
+        val next = if (item.isSeries) {
+            val sorted = item.episodes.sortedWith(compareBy<app.easytv.addons.Episode>({ it.season == 0 }, { it.season }, { it.episode }))
+            val i = sorted.indexOfFirst { it.id == p.videoId }
+            sorted.getOrNull(i + 1)?.takeIf { i >= 0 }?.let { ep ->
+                app.easytv.addons.WatchEntry(
+                    titleId = item.id, type = item.type, name = item.name, poster = item.poster, background = item.background,
+                    videoId = ep.id, episodeLabel = episodeLabel(ep), positionMs = 0L, durationMs = 0L,
+                    updatedAt = System.currentTimeMillis(),
+                )
+            }
+        } else null
+        watchStore.finished(item.type, item.id, p.videoId, next)
+        continueWatching = watchStore.entries()
+    }
+
+    private fun episodeLabel(ep: app.easytv.addons.Episode) = "S${ep.season} E${ep.episode} · ${ep.title}"
+
+    /** A movie you'd started: where it was left, offered as "Resume" on its page. */
+    var resumeOfferMs by mutableStateOf(0L)
+        private set
+
+    /** Plays the open movie, from the start or from where it was left. */
+    fun playMovie(fromStart: Boolean) {
+        val item = selectedMovie ?: return
+        playing = Playing(item, item.id, null)
+        play("movie", item.id, item.name, if (fromStart) 0L else resumeOfferMs)
+    }
 
     fun ensureCatalog(row: MovieRow) {
         if (catalogItems.containsKey(row.key) || !catalogLoading.add(row.key)) return
@@ -746,12 +846,20 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
     private var playingTitle = ""
     /** What the last "play" was for, so "Try again" can repeat it. */
     private var lastRequest: Triple<String, String, String>? = null
+    private var lastStartAt = 0L
 
-    /** Opens a movie or TV show page. A movie starts getting ready to play straight away. */
-    fun openMovie(item: MetaItem) {
+    /**
+     * Opens a movie or TV show page. A movie starts getting ready to play straight away, unless
+     * it was started before: then its page offers "Resume" and "Start over".
+     */
+    fun openMovie(item: MetaItem) = openMovie(item, autoPlay = true)
+
+    private fun openMovie(item: MetaItem, autoPlay: Boolean) {
         autoPlayJob?.cancel()
         movieAutoStatus = null
         movieProblem = null
+        val saved = if (item.isSeries) null else watchStore.spot(item.id)?.first
+        resumeOfferMs = saved ?: 0L
         selectedMovie = item
         movieStreams = null
         val current = addons
@@ -765,25 +873,37 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
                 selectedMovie = details.copy(poster = details.poster ?: item.poster, type = item.type)
             }
         }
-        if (!item.isSeries) play("movie", item.id, item.name)
+        if (autoPlay && !item.isSeries && resumeOfferMs == 0L) playMovie(fromStart = true)
     }
 
-    /** Plays one episode of the open TV show. */
-    fun playEpisode(episode: app.easytv.addons.Episode) {
-        val show = selectedMovie?.name ?: ""
-        play("series", episode.id, "$show · S${episode.season} E${episode.episode} · ${episode.title}")
+    /** Plays one episode of the open TV show, from where it was left if it was started. */
+    fun playEpisode(episode: app.easytv.addons.Episode, fromStart: Boolean = false) {
+        val show = selectedMovie ?: return
+        val spot = watchStore.spot(episode.id)
+        val start = if (!fromStart && spot != null && (spot.second == 0L || spot.first < spot.second - 60_000)) spot.first else 0L
+        playing = Playing(show, episode.id, episodeLabel(episode))
+        play("series", episode.id, "${show.name} · ${episodeLabel(episode)}", start)
+    }
+
+    /** "Continue S1 E3" on a show's page: the episode you're up to. */
+    fun continueShow() {
+        val show = selectedMovie ?: return
+        val entry = continueFor(show) ?: return
+        val ep = show.episodes.firstOrNull { it.id == entry.videoId }
+        if (ep != null) playEpisode(ep) else resume(entry)
     }
 
     fun retryPlay() {
-        lastRequest?.let { (type, id, title) -> play(type, id, title) }
+        lastRequest?.let { (type, id, title) -> play(type, id, title, lastStartAt) }
     }
 
     /**
      * Everything happens out of sight: ask every add-on for sources, put them in a sensible order,
      * check which ones answer, and play the first that does.
      */
-    private fun play(type: String, id: String, title: String) {
+    private fun play(type: String, id: String, title: String, startAtMs: Long = 0L) {
         lastRequest = Triple(type, id, title)
+        lastStartAt = startAtMs
         autoPlayJob?.cancel()
         movieProblem = null
         movieAutoStatus = "Getting it ready…"
@@ -840,7 +960,9 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun startMovie(stream: StreamOption) {
         movieAttempts++
-        screen = Screen.WatchingMovie(playingTitle, stream)
+        // After a fallback, carry on from wherever the last source got to.
+        val start = playing?.let { watchStore.spot(it.videoId)?.first }?.takeIf { it > lastStartAt } ?: lastStartAt
+        screen = Screen.WatchingMovie(playingTitle, stream, start)
     }
 
     /**
@@ -860,7 +982,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
             } else {
                 movieNotice = null
                 movieProblem = "None of the other sources worked. Try again in a little while."
-                screen = Screen.Movies
+                screen = mediaScreen
             }
         }
         return true
@@ -874,7 +996,9 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         autoPlayJob?.cancel()
         movieAutoStatus = null
         movieNotice = null
-        screen = Screen.Movies
+        screen = mediaScreen
+        val selected = selectedMovie
+        if (selected != null && !selected.isSeries) resumeOfferMs = watchStore.spot(selected.id)?.first ?: 0L
     }
 
     // ==== Add-ons ===============================================================================

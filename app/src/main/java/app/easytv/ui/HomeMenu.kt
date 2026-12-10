@@ -35,7 +35,7 @@ import androidx.compose.ui.unit.sp
 import app.easytv.HomeTab
 
 /**
- * The main menu along the top of the screen: TV GUIDE, SPORTS HUB and MOVIES, with the clock and
+ * The main menu along the top of the screen: TV GUIDE, SPORTS HUB, MOVIES and TV SHOWS, with the clock and
  * Settings on the right. Press OK on a tab to switch to it.
  */
 @Composable
@@ -46,11 +46,12 @@ fun HomeMenu(
     onMovies: () -> Unit,
     onSettings: () -> Unit,
     modifier: Modifier = Modifier,
+    onShows: () -> Unit = {},
 ) {
     val now = rememberNow()
     val time = rememberTimeFormatter()
     if (isCompactScreen()) {
-        CompactHomeMenu(selected, onGuide, onSports, onMovies, onSettings, time(now), modifier)
+        CompactHomeMenu(selected, onGuide, onSports, onMovies, onShows, onSettings, time(now), modifier)
         return
     }
     Row(
@@ -73,6 +74,7 @@ fun HomeMenu(
         MenuTab("TV GUIDE", selected == HomeTab.GUIDE, onGuide)
         MenuTab("SPORTS HUB", selected == HomeTab.SPORTS, onSports)
         MenuTab("MOVIES", selected == HomeTab.MOVIES, onMovies)
+        MenuTab("TV SHOWS", selected == HomeTab.SHOWS, onShows)
         Spacer(Modifier.weight(1f))
         Text(time(now), style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onBackground)
         IconButton(onClick = onSettings) {
@@ -120,8 +122,8 @@ private fun MenuTab(label: String, selected: Boolean, onClick: () -> Unit) {
 fun isCompactScreen(): Boolean = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 600
 
 /**
- * The phone layout of the main menu: a title row (name, clock, Settings) over three tabs that
- * share the width equally, so all three fit on a phone held upright.
+ * The phone layout of the main menu: a title row (name, clock, Settings) over four tabs that
+ * share the width equally, so all four fit on a phone held upright.
  */
 @Composable
 private fun CompactHomeMenu(
@@ -129,6 +131,7 @@ private fun CompactHomeMenu(
     onGuide: () -> Unit,
     onSports: () -> Unit,
     onMovies: () -> Unit,
+    onShows: () -> Unit,
     onSettings: () -> Unit,
     clock: String,
     modifier: Modifier,
@@ -151,6 +154,7 @@ private fun CompactHomeMenu(
                 Triple("TV GUIDE", HomeTab.GUIDE, onGuide),
                 Triple("SPORTS", HomeTab.SPORTS, onSports),
                 Triple("MOVIES", HomeTab.MOVIES, onMovies),
+                Triple("TV SHOWS", HomeTab.SHOWS, onShows),
             ).forEach { (label, tab, onClick) ->
                 val isSelected = tab == selected
                 Column(
@@ -162,9 +166,9 @@ private fun CompactHomeMenu(
                 ) {
                     Text(
                         label,
-                        fontSize = 15.sp,
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.5.sp,
+                        maxLines = 1,
                         color = if (isSelected) yellow else MaterialTheme.colorScheme.onBackground,
                     )
                     Box(

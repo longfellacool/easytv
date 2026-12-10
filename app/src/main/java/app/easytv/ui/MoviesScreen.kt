@@ -66,6 +66,9 @@ import app.easytv.HomeTab
 import app.easytv.MovieRow
 import app.easytv.TvViewModel
 import app.easytv.addons.MetaItem
+import app.easytv.addons.WatchEntry
+import app.easytv.addons.WatchProgressStore
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import kotlinx.coroutines.android.awaitFrame
 
@@ -73,15 +76,25 @@ import kotlinx.coroutines.android.awaitFrame
 const val CINEMETA_URL = "https://v3-cinemeta.strem.io/manifest.json"
 
 /**
- * Movies & TV: a search box, then rows of posters from your add-ons' movie and TV show lists.
- * Press OK on a movie and it gets ready and plays by itself; a TV show opens its episodes.
+ * The MOVIES and TV SHOWS tabs: "Continue watching", a search box, then rows of posters from
+ * your add-ons' movie (or TV show) lists. Press OK on a movie and it gets ready and plays by
+ * itself; a TV show opens its episodes.
  */
 @Composable
-fun MoviesScreen(vm: TvViewModel) {
-    val rows = vm.movieRows
+fun MoviesScreen(vm: TvViewModel, showsTab: Boolean) {
+    val rows = vm.catalogRows(series = showsTab)
+    val started = vm.continueWatching.filter { it.isSeries == showsTab }
+    var removing by remember { mutableStateOf<WatchEntry?>(null) }
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        HomeMenu(HomeTab.MOVIES, onGuide = vm::openGuide, onSports = vm::openSports, onMovies = {}, onSettings = vm::openSettings)
-        if (rows.isEmpty() && vm.addons.isEmpty()) {
+        HomeMenu(
+            if (showsTab) HomeTab.SHOWS else HomeTab.MOVIES,
+            onGuide = vm::openGuide,
+            onSports = vm::openSports,
+            onMovies = if (showsTab) vm::openMovies else ({}),
+            onSettings = vm::openSettings,
+            onShows = if (showsTab) ({}) else vm::openShows,
+        )
+        if (rows.isEmpty() && started.isEmpty() && vm.addons.isEmpty()) {
             NoAddons(vm)
         } else {
             val first = remember { FocusRequester() }
@@ -90,21 +103,36 @@ fun MoviesScreen(vm: TvViewModel) {
                 contentPadding = PaddingValues(bottom = 32.dp),
                 verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
-                item(key = "search") { SearchBar(vm) }
+                item(key = "search") { SearchBar(vm, showsTab) }
                 val movies = vm.searchMovies
                 val shows = vm.searchShows
                 if (vm.searching || movies != null || shows != null) {
-                    item(key = "search-results") { SearchResults(vm, movies, shows) }
+                    item(key = "search-results") { SearchResults(vm, movies, shows, showsFirst = showsTab) }
                 } else {
+                    if (started.isNotEmpty()) {
+                        item(key = "continue") {
+                            if (!focusedOnce) LaunchedEffect(Unit) { awaitFrame(); runCatching { first.requestFocus() }; focusedOnce = true }
+                            ContinueRow(started, first, onOpen = vm::resume, onHold = { removing = it })
+                        }
+                    } else if (rows.isEmpty()) {
+                        item(key = "none") {
+                            Text(
+                                if (showsTab) "None of your add-ons list TV shows. Cinemeta does — add it in Settings."
+                                else "None of your add-ons list movies. Cinemeta does — add it in Settings.",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(start = 24.dp),
+                            )
+                        }
+                    }
                     items(rows, key = { it.key }) { row ->
                         LaunchedEffect(row.key) { vm.ensureCatalog(row) }
                         val items = vm.catalogItems[row.key]
-                        val isFirstRow = row.key == rows.first().key
+                        val isFirstRow = row.key == rows.first().key && started.isEmpty()
                         if (isFirstRow && !items.isNullOrEmpty() && !focusedOnce) {
                             LaunchedEffect(Unit) { awaitFrame(); runCatching { first.requestFocus() }; focusedOnce = true }
                         }
                         CatalogRow(
-                            title = "${row.catalog.name}  ·  ${if (row.catalog.type == "series") "TV shows" else "Movies"}  ·  ${row.addon.name}",
+                            title = "${row.catalog.name}  ·  ${row.addon.name}",
                             items = items,
                             firstFocus = if (isFirstRow) first else null,
                             onOpen = vm::openMovie,
@@ -116,10 +144,95 @@ fun MoviesScreen(vm: TvViewModel) {
     }
 
     vm.selectedMovie?.let { TitlePage(vm, it) }
+    removing?.let { entry ->
+        ChoiceDialog(
+            title = "Remove from Continue watching?",
+            message = entry.name + (entry.episodeLabel?.let { " · $it" } ?: ""),
+            confirm = "Remove",
+            onConfirm = { vm.removeFromContinue(entry); removing = null },
+            onDismiss = { removing = null },
+        )
+    }
+}
+
+/** "Continue watching": the movies or shows you've started, with how far you got. */
+@Composable
+private fun ContinueRow(entries: List<WatchEntry>, firstFocus: FocusRequester, onOpen: (WatchEntry) -> Unit, onHold: (WatchEntry) -> Unit) {
+    Column {
+        Row(Modifier.padding(start = 24.dp, top = 8.dp, bottom = 10.dp), verticalAlignment = Alignment.Bottom) {
+            Text("Continue watching", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.width(14.dp))
+            Text("$holdWords for $holdSecondsText to remove", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        LazyRow(contentPadding = PaddingValues(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            items(entries, key = { it.key }) { entry ->
+                ContinueCard(
+                    entry,
+                    onClick = { onOpen(entry) },
+                    onHold = { onHold(entry) },
+                    modifier = if (entry.key == entries.first().key) Modifier.focusRequester(firstFocus) else Modifier,
+                )
+            }
+        }
+    }
 }
 
 @Composable
-private fun SearchBar(vm: TvViewModel) {
+private fun ContinueCard(entry: WatchEntry, onClick: () -> Unit, onHold: () -> Unit, modifier: Modifier = Modifier) {
+    var focused by remember { mutableStateOf(false) }
+    Column(
+        modifier
+            .width(250.dp)
+            .onFocusChanged { focused = it.isFocused }
+            .clickOrHold(onClick = onClick, onHold = onHold),
+    ) {
+        Box(
+            Modifier
+                .size(width = 250.dp, height = 140.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .border(if (focused) 4.dp else 0.dp, if (focused) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(10.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(entry.name, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(8.dp))
+            AsyncImage(model = entry.background ?: entry.poster, contentDescription = entry.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            Text(
+                "▶",
+                fontSize = 26.sp,
+                color = Color.White,
+                modifier = Modifier.background(Color(0x99000000), RoundedCornerShape(50)).padding(horizontal = 16.dp, vertical = 6.dp),
+            )
+            // How far through: a yellow bar along the bottom.
+            Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(6.dp).background(Color(0x88FFFFFF))) {
+                Box(Modifier.fillMaxWidth(entry.fraction).height(6.dp).background(MaterialTheme.colorScheme.primary))
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            entry.name,
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = if (focused) FontWeight.Bold else FontWeight.SemiBold,
+            color = if (focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        val left = (entry.durationMs - entry.positionMs).coerceAtLeast(0)
+        val detail = listOfNotNull(
+            entry.episodeLabel,
+            when {
+                entry.positionMs == 0L && entry.isSeries -> "Next episode"
+                entry.durationMs > 0 -> "${(left / 60_000).coerceAtLeast(1)} min left"
+                else -> null
+            },
+        ).joinToString("  ·  ")
+        if (detail.isNotBlank()) {
+            Text(detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun SearchBar(vm: TvViewModel, showsTab: Boolean) {
     var text by rememberSaveable { mutableStateOf(vm.searchQuery) }
     Row(
         Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 12.dp),
@@ -129,7 +242,7 @@ private fun SearchBar(vm: TvViewModel) {
         RemoteTextField(
             value = text,
             onValueChange = { text = it },
-            label = { Text("Search movies and TV shows") },
+            label = { Text(if (showsTab) "Search TV shows and movies" else "Search movies and TV shows") },
             singleLine = true,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             modifier = Modifier.weight(1f),
@@ -146,9 +259,9 @@ private fun SearchBar(vm: TvViewModel) {
 }
 
 @Composable
-private fun SearchResults(vm: TvViewModel, movies: List<MetaItem>?, shows: List<MetaItem>?) {
+private fun SearchResults(vm: TvViewModel, movies: List<MetaItem>?, shows: List<MetaItem>?, showsFirst: Boolean) {
     val first = remember { FocusRequester() }
-    val firstId = (movies.orEmpty() + shows.orEmpty()).firstOrNull()?.id
+    val firstId = (if (showsFirst) shows.orEmpty() + movies.orEmpty() else movies.orEmpty() + shows.orEmpty()).firstOrNull()?.id
     LaunchedEffect(firstId) { if (firstId != null) { awaitFrame(); runCatching { first.requestFocus() } } }
     Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
         if (vm.searching) {
@@ -165,17 +278,27 @@ private fun SearchResults(vm: TvViewModel, movies: List<MetaItem>?, shows: List<
                 modifier = Modifier.padding(start = 24.dp),
             )
         }
-        if (!movies.isNullOrEmpty()) {
-            CatalogRow("Movies matching \"${vm.searchQuery}\"", movies, firstFocus = first, onOpen = vm::openMovie)
+        val movieRow: @Composable () -> Unit = {
+            if (!movies.isNullOrEmpty()) {
+                CatalogRow(
+                    "Movies matching \"${vm.searchQuery}\"",
+                    movies,
+                    firstFocus = if (!showsFirst || shows.isNullOrEmpty()) first else null,
+                    onOpen = vm::openMovie,
+                )
+            }
         }
-        if (!shows.isNullOrEmpty()) {
-            CatalogRow(
-                "TV shows matching \"${vm.searchQuery}\"",
-                shows,
-                firstFocus = if (movies.isNullOrEmpty()) first else null,
-                onOpen = vm::openMovie,
-            )
+        val showRow: @Composable () -> Unit = {
+            if (!shows.isNullOrEmpty()) {
+                CatalogRow(
+                    "TV shows matching \"${vm.searchQuery}\"",
+                    shows,
+                    firstFocus = if (showsFirst || movies.isNullOrEmpty()) first else null,
+                    onOpen = vm::openMovie,
+                )
+            }
         }
+        if (showsFirst) { showRow(); movieRow() } else { movieRow(); showRow() }
     }
 }
 
@@ -388,7 +511,13 @@ private fun PlayStatus(vm: TvViewModel, showPlayButton: Boolean) {
                 OutlinedButton(onClick = vm::closeMovie) { Text("Back") }
             }
         }
-        showPlayButton -> Button(onClick = vm::retryPlay, modifier = Modifier.focusRequester(focus)) { Text("▶  Play") }
+        showPlayButton && vm.resumeOfferMs > 0 -> Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Button(onClick = { vm.playMovie(fromStart = false) }, modifier = Modifier.focusRequester(focus)) {
+                Text("▶  Resume from ${WatchProgressStore.formatTime(vm.resumeOfferMs)}")
+            }
+            OutlinedButton(onClick = { vm.playMovie(fromStart = true) }) { Text("Start over") }
+        }
+        showPlayButton -> Button(onClick = { vm.playMovie(fromStart = true) }, modifier = Modifier.focusRequester(focus)) { Text("▶  Play") }
     }
 }
 
@@ -404,8 +533,19 @@ private fun Episodes(vm: TvViewModel, show: MetaItem) {
         return
     }
     val seasons = episodes.map { it.season }.distinct().sortedWith(compareBy<Int>({ it == 0 }, { it })) // specials last
-    var season by remember(show.id) { mutableIntStateOf(seasons.first()) }
+    val upTo = vm.continueFor(show)?.let { entry -> episodes.firstOrNull { it.id == entry.videoId }?.let { entry to it } }
+    var season by remember(show.id) { mutableIntStateOf(upTo?.second?.season?.takeIf { it in seasons } ?: seasons.first()) }
     val firstEpisode = remember { FocusRequester() }
+    if (upTo != null) {
+        val (entry, ep) = upTo
+        Button(onClick = vm::continueShow, modifier = Modifier.focusRequester(firstEpisode)) {
+            Text(
+                if (entry.positionMs > 0) "▶  Continue S${ep.season} E${ep.episode} from ${WatchProgressStore.formatTime(entry.positionMs)}"
+                else "▶  Play next: S${ep.season} E${ep.episode}",
+            )
+        }
+        Spacer(Modifier.height(16.dp))
+    }
     LaunchedEffect(show.id) { if (vm.movieAutoStatus == null && vm.movieProblem == null) { awaitFrame(); runCatching { firstEpisode.requestFocus() } } }
 
     Text("Seasons", style = MaterialTheme.typography.headlineSmall)
@@ -420,7 +560,7 @@ private fun Episodes(vm: TvViewModel, show: MetaItem) {
         episodes.filter { it.season == season }.forEachIndexed { i, ep ->
             BigTile(
                 onClick = { vm.playEpisode(ep) },
-                modifier = Modifier.fillMaxWidth().then(if (i == 0) Modifier.focusRequester(firstEpisode) else Modifier),
+                modifier = Modifier.fillMaxWidth().then(if (i == 0 && upTo == null) Modifier.focusRequester(firstEpisode) else Modifier),
             ) { focused ->
                 Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (ep.thumbnail != null) {
@@ -441,6 +581,20 @@ private fun Episodes(vm: TvViewModel, show: MetaItem) {
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        val spot = vm.watchedSpot(ep.id)
+                        if (spot != null && spot.second > 0) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 4.dp)) {
+                                Box(Modifier.width(120.dp).height(5.dp).background(Color(0x55FFFFFF), RoundedCornerShape(3.dp))) {
+                                    Box(Modifier.fillMaxWidth((spot.first.toFloat() / spot.second).coerceIn(0f, 1f)).height(5.dp).background(MaterialTheme.colorScheme.primary, RoundedCornerShape(3.dp)))
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    "Resumes at ${WatchProgressStore.formatTime(spot.first)}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (focused) EasyColors.OnFocus else MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
                         val sub = listOfNotNull(ep.released, ep.overview).joinToString("  ·  ")
                         if (sub.isNotBlank()) {
                             Text(

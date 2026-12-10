@@ -80,18 +80,19 @@ class MainActivity : ComponentActivity() {
                         Screen.Settings -> SettingsScreen(vm)
                         Screen.LinkReceive -> app.easytv.ui.LinkReceiveScreen(vm)
                         Screen.Sports -> SportsHubScreen(vm)
-                        Screen.Movies -> MoviesScreen(vm)
-                        is Screen.WatchingMovie -> MoviePlayerScreen(screen.title, screen.stream, vm)
+                        Screen.Movies -> MoviesScreen(vm, showsTab = false)
+                        Screen.Shows -> MoviesScreen(vm, showsTab = true)
+                        is Screen.WatchingMovie -> MoviePlayerScreen(screen.title, screen.stream, screen.startAtMs, vm)
                         is Screen.Watching -> PlayerScreen(screen.channel, vm)
                     }
                     // Press Back twice on the main screens to be asked whether to close the app.
-                    val canExit = vm.screen == Screen.Guide || vm.screen == Screen.Sports || vm.screen == Screen.Movies || vm.screen == Screen.SignIn ||
+                    val canExit = vm.screen == Screen.Guide || vm.screen == Screen.Sports || vm.screen == Screen.Movies || vm.screen == Screen.Shows || vm.screen == Screen.SignIn ||
                         vm.screen is Screen.CannotConnect
                     ExitOnDoubleBack(enabled = canExit, onExit = { finish() })
 
                     // Update offers only appear on the guide (or the "can't connect" screen),
                     // never on top of a programme someone is watching.
-                    if (vm.screen == Screen.Guide || vm.screen == Screen.Sports || vm.screen == Screen.Movies || vm.screen is Screen.CannotConnect) UpdateDialog(vm)
+                    if (vm.screen == Screen.Guide || vm.screen == Screen.Sports || vm.screen == Screen.Movies || vm.screen == Screen.Shows || vm.screen is Screen.CannotConnect) UpdateDialog(vm)
                 }
             }
         }

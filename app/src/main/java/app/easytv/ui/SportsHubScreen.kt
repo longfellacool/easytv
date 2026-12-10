@@ -90,7 +90,7 @@ fun SportsHubScreen(vm: TvViewModel) {
     val isFightView = vm.sportsFilter == TvViewModel.SPORTS_FIGHTS || FightLeagues.any { it.id == vm.sportsFilter }
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        HomeMenu(HomeTab.SPORTS, onGuide = vm::openGuide, onSports = {}, onMovies = vm::openMovies, onSettings = vm::openSettings)
+        HomeMenu(HomeTab.SPORTS, onGuide = vm::openGuide, onSports = {}, onMovies = vm::openMovies, onSettings = vm::openSettings, onShows = vm::openShows)
         if (isCompactScreen()) {
             // Phone: groups as a row of chips above the list.
             Column(Modifier.fillMaxSize()) {
