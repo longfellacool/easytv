@@ -38,7 +38,7 @@ android {
             applicationIdSuffix = ".mobile"
             resValue("string", "app_name", "Easy TV Mobile")
             buildConfigField("boolean", "IS_MOBILE", "true")
-            buildConfigField("String", "APK_NAME", "\"EasyTV-Mobile.apk\"")
+            buildConfigField("String", "APK_NAME", "\"EasyTVMobile.apk\"")
         }
     }
 

@@ -5,7 +5,7 @@ This project builds **two apps** from the same code:
 | App | For | Download |
 |---|---|---|
 | **Easy TV** | Android TV, Google TV, Fire TV | `https://github.com/longfellacool/easytv/releases/latest/download/EasyTV.apk` |
-| **Easy TV Mobile** | Android phones and tablets | `https://github.com/longfellacool/easytv/releases/latest/download/EasyTV-Mobile.apk` |
+| **Easy TV Mobile** | Android phones and tablets | `https://github.com/longfellacool/easytv/releases/latest/download/EasyTVMobile.apk` |
 
 They have different package names, so both can be on the same device, and each one updates
 itself from its own file in every release. Easy TV Mobile has touch layouts for phones held
