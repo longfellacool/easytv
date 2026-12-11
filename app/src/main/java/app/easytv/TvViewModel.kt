@@ -716,6 +716,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Picks up a "Continue watching" title where it was left. */
     fun resume(entry: WatchEntry) {
+        titleHistory.clear()
         val item = MetaItem(entry.titleId, entry.type, entry.name, entry.poster, entry.background, null, null, null, null, emptyList())
         openMovie(item, autoPlay = false)
         val start = if (entry.durationMs > 0 && entry.positionMs < entry.durationMs - 60_000) entry.positionMs else 0L
@@ -820,11 +821,23 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
             searchMovies = results.filter { it.type == "movie" }
             searchShows = results.filter { it.type == "series" }
             searching = false
+            // "You might also like": titles similar to the best match.
+            val top = if (homeTab == HomeTab.SHOWS) searchShows?.firstOrNull() ?: searchMovies?.firstOrNull()
+            else searchMovies?.firstOrNull() ?: searchShows?.firstOrNull()
+            searchSuggestFor = top
+            if (top != null) loadSimilar(top, cacheKey = "search:" + q.lowercase() + ":" + similarKey(top), exclude = results.map { it.id }.toSet())
         }
     }
 
+    /** The search result "You might also like" is based on. */
+    var searchSuggestFor by mutableStateOf<MetaItem?>(null)
+        private set
+
+    fun searchSuggestKey(): String? = searchSuggestFor?.let { "search:" + searchQuery.lowercase() + ":" + similarKey(it) }
+
     fun clearSearch() {
         searchJob?.cancel()
+        searchSuggestFor = null
         searching = false
         searchQuery = ""
         searchMovies = null
@@ -855,7 +868,78 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
      * Opens a movie or TV show page. A movie starts getting ready to play straight away, unless
      * it was started before: then its page offers "Resume" and "Start over".
      */
-    fun openMovie(item: MetaItem) = openMovie(item, autoPlay = true)
+    fun openMovie(item: MetaItem) {
+        titleHistory.clear()
+        openMovie(item, autoPlay = true)
+    }
+
+    // ---- "More like this" ----
+
+    /** Titles like a movie or show (or like the top search result), by its key. */
+    val similarItems = androidx.compose.runtime.mutableStateMapOf<String, List<MetaItem>>()
+    private val similarLoading = mutableSetOf<String>()
+    /** Pages opened from "More like this", so Back returns to the one before. */
+    private val titleHistory = ArrayDeque<MetaItem>()
+
+    fun similarKey(item: MetaItem) = "${item.type}:${item.id}"
+
+    /** Opens a suggested title without playing it straight away, so you can look first. */
+    fun openSuggestion(item: MetaItem) {
+        selectedMovie?.let { titleHistory.addLast(it) }
+        openMovie(item, autoPlay = false)
+    }
+
+    private fun loadSimilar(item: MetaItem, cacheKey: String = similarKey(item), exclude: Set<String> = emptySet()) {
+        if (similarItems.containsKey(cacheKey) || !similarLoading.add(cacheKey)) return
+        val current = addons
+        viewModelScope.launch {
+            try {
+                similarItems[cacheKey] = withContext(Dispatchers.IO) { runCatching { findSimilar(current, item, exclude) }.getOrDefault(emptyList()) }
+            } finally {
+                similarLoading.remove(cacheKey)
+            }
+        }
+    }
+
+    /**
+     * Stremio add-ons have no "similar titles" list, so: ask each add-on's list for the same
+     * genres (Cinemeta's popular lists can be narrowed by genre), then put the titles sharing
+     * the most genres first. Without genre lists, the add-ons' usual lists are used instead.
+     */
+    private suspend fun findSimilar(current: List<Addon>, item: MetaItem, exclude: Set<String>): List<MetaItem> = coroutineScope {
+        val genres = item.genres.take(3)
+        val wanted = genres.map { it.lowercase() }.toSet()
+        val queries = buildList {
+            for (a in current) {
+                val lists = a.catalogs.filter { it.type == item.type && it.genreOptions.isNotEmpty() }
+                for (g in genres.take(2)) {
+                    val c = lists.firstOrNull { c -> c.genreOptions.any { it.equals(g, ignoreCase = true) } } ?: continue
+                    val option = c.genreOptions.first { it.equals(g, ignoreCase = true) }
+                    add(async { runCatching { stremio.catalog(a, c, genre = option) }.getOrDefault(emptyList()) })
+                }
+            }
+        }
+        var pool = queries.awaitAll().flatten()
+        if (pool.isEmpty()) {
+            pool = current.flatMap { a -> a.catalogs.filter { it.type == item.type && !it.needsInput }.take(2).map { a to it } }
+                .map { (a, c) -> async { runCatching { stremio.catalog(a, c) }.getOrDefault(emptyList()) } }
+                .awaitAll().flatten()
+        }
+        val seen = HashMap<String, Int>()
+        pool.forEach { seen.merge(it.id, 1, Int::plus) }
+        pool.asSequence()
+            .filter { it.id != item.id && it.id !in exclude && it.poster != null }
+            .distinctBy { it.id }
+            .withIndex()
+            .sortedWith(
+                compareByDescending<IndexedValue<MetaItem>> { v -> v.value.genres.count { it.lowercase() in wanted } }
+                    .thenByDescending { seen[it.value.id] ?: 0 }
+                    .thenBy { it.index },
+            )
+            .map { it.value }
+            .take(20)
+            .toList()
+    }
 
     private fun openMovie(item: MetaItem, autoPlay: Boolean) {
         autoPlayJob?.cancel()
@@ -875,6 +959,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
             if (details != null && selectedMovie?.id == item.id) {
                 selectedMovie = details.copy(poster = details.poster ?: item.poster, type = item.type)
             }
+            if (selectedMovie?.id == item.id) loadSimilar(selectedMovie ?: item)
         }
         if (autoPlay && !item.isSeries && resumeOfferMs == 0L) playMovie(fromStart = true)
     }
@@ -954,6 +1039,11 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun closeMovie() {
+        // Came here from "More like this": go back to the title before.
+        titleHistory.removeLastOrNull()?.let { previous ->
+            openMovie(previous, autoPlay = false)
+            return
+        }
         autoPlayJob?.cancel()
         movieAutoStatus = null
         movieProblem = null

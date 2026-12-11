@@ -26,6 +26,8 @@ data class AddonCatalog(
     val needsInput: Boolean,
     /** Can be searched by name. */
     val supportsSearch: Boolean = false,
+    /** Genres it can be narrowed to ("Action", "Comedy"…), used for "More like this". */
+    val genreOptions: List<String> = emptyList(),
 )
 
 /** One resource an add-on serves: "catalog", "meta" or "stream", for some types / id prefixes. */
@@ -130,6 +132,9 @@ class StremioClient(private val http: OkHttpClient) {
                 name = c.text("name") ?: c.text("id") ?: "",
                 needsInput = needsInput,
                 supportsSearch = supportsSearch,
+                genreOptions = extras.firstOrNull { x -> x.text("name") == "genre" }
+                    ?.let { x -> (x["options"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull } }
+                    ?: c.list("genres").orEmpty(),
             )
         }
         val resources = (o["resources"] as? JsonArray).orEmpty().mapNotNull { el ->
@@ -153,8 +158,12 @@ class StremioClient(private val http: OkHttpClient) {
         )
     }
 
-    fun catalog(addon: Addon, catalog: AddonCatalog, search: String? = null): List<MetaItem> {
-        val extra = if (search.isNullOrBlank()) "" else "/search=${enc(search.trim())}"
+    fun catalog(addon: Addon, catalog: AddonCatalog, search: String? = null, genre: String? = null): List<MetaItem> {
+        val extra = when {
+            !search.isNullOrBlank() -> "/search=${enc(search.trim())}"
+            !genre.isNullOrBlank() -> "/genre=${enc(genre)}"
+            else -> ""
+        }
         val o = getJson("${addon.base}/catalog/${catalog.type}/${enc(catalog.id)}$extra.json") as? JsonObject ?: return emptyList()
         return (o["metas"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.let(::parseMeta) }
     }

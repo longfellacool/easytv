@@ -299,6 +299,11 @@ private fun SearchResults(vm: TvViewModel, movies: List<MetaItem>?, shows: List<
             }
         }
         if (showsFirst) { showRow(); movieRow() } else { movieRow(); showRow() }
+        val basis = vm.searchSuggestFor
+        val key = vm.searchSuggestKey()
+        if (!vm.searching && basis != null && key != null) {
+            SimilarRow(vm, "You might also like  ·  more like ${basis.name}", key, loading = true, startPadding = 24)
+        }
     }
 }
 
@@ -413,6 +418,7 @@ private fun NoAddons(vm: TvViewModel) {
 private fun TitlePage(vm: TvViewModel, title: MetaItem) {
     Dialog(onDismissRequest = vm::closeMovie, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         BackHandler { vm.closeMovie() }
+        androidx.compose.runtime.key(title.type + title.id) {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
             AsyncImage(model = title.background, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Color(0xF2000000), Color(0xCC000000), Color(0x66000000)))))
@@ -447,8 +453,11 @@ private fun TitlePage(vm: TvViewModel, title: MetaItem) {
                         Spacer(Modifier.height(16.dp))
                         Episodes(vm, title)
                     }
+                    Spacer(Modifier.height(24.dp))
+                    SimilarRow(vm, "More like this", vm.similarKey(title), loading = true, startPadding = 0)
                 }
             }
+        }
         }
     }
 }
@@ -483,6 +492,8 @@ private fun CompactTitlePage(vm: TvViewModel, title: MetaItem) {
             Spacer(Modifier.height(16.dp))
             Episodes(vm, title)
         }
+        Spacer(Modifier.height(20.dp))
+        SimilarRow(vm, "More like this", vm.similarKey(title), loading = true, startPadding = 0)
         Spacer(Modifier.height(12.dp))
         OutlinedButton(onClick = vm::closeMovie) { Text("Back") }
     }
@@ -606,6 +617,42 @@ private fun Episodes(vm: TvViewModel, show: MetaItem) {
                             )
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * "More like this": titles sharing the genres of the one you're looking at (or of the best
+ * search match). Choosing one opens its page; Back comes back here.
+ */
+@Composable
+private fun SimilarRow(vm: TvViewModel, title: String, key: String, loading: Boolean, startPadding: Int) {
+    val items = vm.similarItems[key]
+    if (items != null && items.isEmpty()) return
+    Column {
+        Text(
+            title,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(start = startPadding.dp, top = 8.dp, bottom = 10.dp),
+        )
+        if (items == null) {
+            if (loading) {
+                Row(Modifier.padding(start = startPadding.dp), verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Text("Finding similar titles…", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        } else {
+            LazyRow(
+                contentPadding = PaddingValues(start = startPadding.dp, end = 24.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                items(items, key = { it.type + it.id }) { item ->
+                    PosterCard(item, onClick = { vm.openSuggestion(item) })
                 }
             }
         }
