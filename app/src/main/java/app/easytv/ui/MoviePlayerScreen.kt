@@ -174,10 +174,11 @@ fun MoviePlayerScreen(title: String, stream: StreamOption, startAtMs: Long, vm: 
                 Modifier.align(Alignment.Center).background(EasyColors.ProblemPanel, RoundedCornerShape(16.dp)).padding(28.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text("$message Pick another source.", style = MaterialTheme.typography.titleLarge, color = Color.White, textAlign = TextAlign.Center)
+                Text("$message Choose another link to try.", style = MaterialTheme.typography.titleLarge, color = Color.White, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(16.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Button(onClick = vm::stopMovie, modifier = Modifier.focusRequester(focus)) { Text("Back to sources") }
+                    Button(onClick = { vm.stopMovie(); vm.openLinkPicker() }, modifier = Modifier.focusRequester(focus)) { Text("Choose another link") }
+                    OutlinedButton(onClick = vm::stopMovie) { Text("Back") }
                     OutlinedButton(onClick = ::openElsewhere) { Text("Open in another app") }
                 }
             }

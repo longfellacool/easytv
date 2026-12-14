@@ -990,6 +990,9 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
      * check which ones answer, and play the first that does.
      */
     private fun play(type: String, id: String, title: String, startAtMs: Long = 0L) {
+        chosenByHand = false
+        linkPickerOpen = false
+        triedLinks.clear()
         lastRequest = Triple(type, id, title)
         lastStartAt = startAtMs
         autoPlayJob?.cancel()
@@ -1053,6 +1056,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun startMovie(stream: StreamOption) {
         movieAttempts++
+        if (stream.url !in triedLinks) triedLinks += stream.url
         // After a fallback, carry on from wherever the last source got to.
         val start = playing?.let { watchStore.spot(it.videoId)?.first }?.takeIf { it > lastStartAt } ?: lastStartAt
         screen = Screen.WatchingMovie(playingTitle, stream, start)
@@ -1063,6 +1067,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
      * working source, up to 5 tries. Returns false when there's nothing left to try.
      */
     fun moviePlaybackFailed(failed: StreamOption): Boolean {
+        if (chosenByHand) return false
         if (movieAttempts >= 5) return false
         val index = movieQueue.indexOf(failed)
         if (index < 0 || index >= movieQueue.lastIndex) return false
@@ -1079,6 +1084,40 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         return true
+    }
+
+    // ---- Choosing a link yourself (when auto-play couldn't find one that works) ----
+
+    /** The list of links is open. */
+    var linkPickerOpen by mutableStateOf(false)
+        private set
+    /** Links already tried for what's playing (so the list can say "didn't play"). */
+    val triedLinks = androidx.compose.runtime.mutableStateListOf<String>()
+    /** A link chosen by hand doesn't jump to another one if it fails. */
+    private var chosenByHand = false
+
+    /** Every link found for what you tried to play, best first (torrents left out: they can't play). */
+    val pickableLinks: List<StreamOption> get() = LinkChecker.rank(movieStreams.orEmpty().filter { it.playable })
+
+    /** What the links are for ("Movie name", or "Show · S1 E3 · Title"). */
+    val linkPickerTitle: String get() = playingTitle
+
+    fun openLinkPicker() {
+        if (pickableLinks.isNotEmpty()) linkPickerOpen = true
+    }
+
+    fun closeLinkPicker() {
+        linkPickerOpen = false
+    }
+
+    fun playChosenLink(stream: StreamOption) {
+        autoPlayJob?.cancel()
+        linkPickerOpen = false
+        movieProblem = null
+        movieAutoStatus = null
+        movieNotice = null
+        chosenByHand = true
+        startMovie(stream)
     }
 
     fun clearMovieNotice() {

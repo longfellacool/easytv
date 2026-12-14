@@ -144,6 +144,7 @@ fun MoviesScreen(vm: TvViewModel, showsTab: Boolean) {
     }
 
     vm.selectedMovie?.let { TitlePage(vm, it) }
+    if (vm.linkPickerOpen) LinkPicker(vm)
     removing?.let { entry ->
         ChoiceDialog(
             title = "Remove from Continue watching?",
@@ -518,7 +519,12 @@ private fun PlayStatus(vm: TvViewModel, showPlayButton: Boolean) {
             Text(problem, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.widthIn(max = 760.dp))
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(onClick = vm::retryPlay, modifier = Modifier.focusRequester(focus)) { Text("Try again") }
+                if (vm.pickableLinks.isNotEmpty()) {
+                    Button(onClick = vm::openLinkPicker, modifier = Modifier.focusRequester(focus)) { Text("Choose a link myself") }
+                    OutlinedButton(onClick = vm::retryPlay) { Text("Try again") }
+                } else {
+                    Button(onClick = vm::retryPlay, modifier = Modifier.focusRequester(focus)) { Text("Try again") }
+                }
                 OutlinedButton(onClick = vm::closeMovie) { Text("Back") }
             }
         }
@@ -655,6 +661,88 @@ private fun SimilarRow(vm: TvViewModel, title: String, key: String, loading: Boo
                     PosterCard(item, onClick = { vm.openSuggestion(item) })
                 }
             }
+        }
+    }
+}
+
+/**
+ * Every link the add-ons found, for when auto-play couldn't get one going: pick one and it plays
+ * straight away. Links that were already tried are marked.
+ */
+@Composable
+private fun LinkPicker(vm: TvViewModel) {
+    val links = vm.pickableLinks
+    val first = remember { FocusRequester() }
+    LaunchedEffect(Unit) { awaitFrame(); runCatching { first.requestFocus() } }
+    Dialog(onDismissRequest = vm::closeLinkPicker, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        BackHandler { vm.closeLinkPicker() }
+        val compact = isCompactScreen()
+        Column(
+            Modifier
+                .fillMaxSize()
+                .background(Color(0xF2000000))
+                .padding(if (compact) 16.dp else 40.dp),
+        ) {
+            Text("Choose a link", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
+            Text(vm.linkPickerTitle, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "${links.size} link${if (links.size == 1) "" else "s"} found, best first. Pick one to play it.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(16.dp))
+            LazyColumn(
+                Modifier.weight(1f).widthIn(max = 900.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(links.size) { i ->
+                    val link = links[i]
+                    val tried = link.url in vm.triedLinks
+                    BigTile(
+                        onClick = { vm.playChosenLink(link) },
+                        modifier = Modifier.fillMaxWidth().then(if (i == 0) Modifier.focusRequester(first) else Modifier),
+                    ) { focused ->
+                        Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "${i + 1}",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = if (focused) EasyColors.OnFocus else MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.width(44.dp),
+                            )
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    link.title.lines().firstOrNull { it.isNotBlank() } ?: "Link ${i + 1}",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (focused) EasyColors.OnFocus else EasyColors.Text,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                val more = link.title.lines().drop(1).filter { it.isNotBlank() }.joinToString("  ·  ")
+                                Text(
+                                    listOf(link.addonName, more).filter { it.isNotBlank() }.joinToString("  ·  "),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (focused) EasyColors.OnFocus else EasyColors.SoftText,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            if (tried) {
+                                Spacer(Modifier.width(12.dp))
+                                Text(
+                                    "Already tried",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (focused) EasyColors.OnFocus else MaterialTheme.colorScheme.error,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            OutlinedButton(onClick = vm::closeLinkPicker) { Text("Back") }
         }
     }
 }
