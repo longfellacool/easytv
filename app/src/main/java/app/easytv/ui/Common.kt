@@ -37,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -65,9 +66,9 @@ import kotlinx.coroutines.delay
  * whatever is selected or highlighted. Kept under the old names so every screen uses them.
  */
 object EasyColors {
-    val Background = Color(0xFF000000)
-    val Panel = Color(0xFF111111)
-    val PanelLight = Color(0xFF1F1F1F)
+    val Background = Color(0xFF09090D)
+    val Panel = Color(0xFF14141A)
+    val PanelLight = Color(0xFF1C1C24)
     val Text = Color(0xFFFFFFFF)
     val SoftText = Color(0xFFE6E6E6)
     val Focus = Color(0xFFFFD60A)
@@ -85,32 +86,50 @@ private val OpenTvDarkScheme = darkColorScheme(
     onSecondary = Color(0xFF000000),
     secondaryContainer = Color(0xFF4A3F00), // selected chips
     onSecondaryContainer = Color(0xFFFFEB80),
-    background = Color(0xFF000000),
+    // Near-black with a hint of blue, and soft charcoal cards: sleeker than flat black and grey,
+    // still very high contrast for the white and yellow writing.
+    background = Color(0xFF09090D),
     onBackground = Color(0xFFFFFFFF),
-    surface = Color(0xFF111111),
+    surface = Color(0xFF14141A),
     onSurface = Color(0xFFFFFFFF),
-    surfaceVariant = Color(0xFF1F1F1F),
-    onSurfaceVariant = Color(0xFFE6E6E6),
-    surfaceContainer = Color(0xFF161616),
-    surfaceContainerHigh = Color(0xFF1C1C1C),
-    surfaceContainerHighest = Color(0xFF242424),
-    outline = Color(0xFF8A8A8A),
-    outlineVariant = Color(0xFF3A3A3A),
+    surfaceVariant = Color(0xFF1C1C24),
+    onSurfaceVariant = Color(0xFFE2E2E8),
+    surfaceContainer = Color(0xFF17171E),
+    surfaceContainerHigh = Color(0xFF1E1E27),
+    surfaceContainerHighest = Color(0xFF262630),
+    outline = Color(0xFF8A8A96),
+    outlineVariant = Color(0xFF2A2A34),
     error = Color(0xFFFF8A80),
     onError = Color(0xFF000000),
 )
 
 /** OpenTV's type scale: bigger than Material's defaults, for reading from across a room. */
 private val OpenTvTypography = Typography(
-    displaySmall = TextStyle(fontSize = 34.sp, fontWeight = FontWeight.SemiBold),
-    headlineMedium = TextStyle(fontSize = 26.sp, fontWeight = FontWeight.SemiBold),
+    displaySmall = TextStyle(fontSize = 34.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp),
+    headlineMedium = TextStyle(fontSize = 26.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp),
     headlineSmall = TextStyle(fontSize = 22.sp, fontWeight = FontWeight.SemiBold),
-    titleLarge = TextStyle(fontSize = 20.sp, fontWeight = FontWeight.Medium),
+    titleLarge = TextStyle(fontSize = 20.sp, fontWeight = FontWeight.SemiBold),
     titleMedium = TextStyle(fontSize = 17.sp, fontWeight = FontWeight.Medium),
     bodyLarge = TextStyle(fontSize = 16.sp),
     bodyMedium = TextStyle(fontSize = 14.sp),
     labelLarge = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Medium),
 )
+
+/** Soft, rounded corners everywhere (dialogs, cards, text boxes) for a less blocky look. */
+private val EasyShapes = androidx.compose.material3.Shapes(
+    extraSmall = RoundedCornerShape(8.dp),
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(16.dp),
+    large = RoundedCornerShape(24.dp),
+    extraLarge = RoundedCornerShape(28.dp),
+)
+
+/** Selected things grow a little, so it's obvious where you are without heavy boxes. */
+@Composable
+fun Modifier.focusLift(focused: Boolean, scale: Float = 1.04f): Modifier {
+    val s by androidx.compose.animation.core.animateFloatAsState(if (focused) scale else 1f, label = "lift")
+    return this.then(Modifier.graphicsLayer { scaleX = s; scaleY = s })
+}
 
 /** OpenTV's stronger focus layer: Material's 10% is nearly invisible on a dark TV screen. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -126,7 +145,7 @@ private val FocusRipple = RippleConfiguration(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EasyTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = OpenTvDarkScheme, typography = OpenTvTypography) {
+    MaterialTheme(colorScheme = OpenTvDarkScheme, typography = OpenTvTypography, shapes = EasyShapes) {
         // Text that doesn't name a colour (channel names in the guide, for one) takes this.
         // Without it Compose falls back to black, which vanished on the black background.
         CompositionLocalProvider(
@@ -174,26 +193,20 @@ fun BigTile(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(16.dp)
+    val fill by androidx.compose.animation.animateColorAsState(
+        when {
+            focused -> EasyColors.Focus
+            selected -> Color(0xFF3A3200)
+            else -> EasyColors.PanelLight
+        },
+        label = "tile",
+    )
     Box(
         modifier
-            .border(
-                width = if (focused) 2.dp else 1.dp,
-                color = when {
-                    focused -> EasyColors.Text
-                    selected -> EasyColors.Focus
-                    else -> Color(0xFF3A3A3A)
-                },
-                shape = shape,
-            )
-            .background(
-                when {
-                    focused -> EasyColors.Focus
-                    selected -> Color(0xFF4A3F00)
-                    else -> EasyColors.PanelLight
-                },
-                shape,
-            )
+            .focusLift(focused, 1.02f)
+            .then(if (selected && !focused) Modifier.border(1.5.dp, EasyColors.Focus, shape) else Modifier)
+            .background(fill, shape)
             .clickable(interactionSource = interaction, indication = null, enabled = enabled, onClick = onClick),
     ) {
         content(focused)

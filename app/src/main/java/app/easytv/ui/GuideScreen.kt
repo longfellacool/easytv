@@ -528,7 +528,7 @@ private fun GuideGrid(
         LazyColumn(
             state = listState,
             contentPadding = PaddingValues(bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             itemsIndexed(rows, key = { _, c -> c.id }) { index, channel ->
                 LaunchedEffect(channel.id, vm.guideVersion) { vm.ensureGuide(channel) }
@@ -631,7 +631,7 @@ private fun GuideRow(
             AsyncImage(
                 model = channel.logoUrl,
                 contentDescription = null,
-                modifier = Modifier.size(34.dp).clip(RoundedCornerShape(4.dp)),
+                modifier = Modifier.size(34.dp).clip(RoundedCornerShape(8.dp)),
             )
             Spacer(Modifier.width(8.dp))
             Text(
@@ -703,7 +703,7 @@ private fun ProgrammeBlock(title: String, width: Dp, isNow: Boolean, progress: F
         Modifier
             .width(width)
             .fillMaxHeight()
-            .padding(end = 3.dp)
+            .padding(end = 4.dp)
             .background(
                 when {
                     focused -> MaterialTheme.colorScheme.primary
@@ -790,7 +790,7 @@ private fun CompactGuide(vm: TvViewModel, now: Long, onHoldChannel: (Channel) ->
         LazyColumn(
             Modifier.weight(1f).padding(horizontal = 8.dp),
             contentPadding = PaddingValues(vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             items(vm.channelsShown, key = { it.id }) { channel ->
                 LaunchedEffect(channel.id, vm.guideVersion) { vm.ensureGuide(channel) }
@@ -809,7 +809,7 @@ private fun CompactGuide(vm: TvViewModel, now: Long, onHoldChannel: (Channel) ->
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.width(30.dp),
                     )
-                    AsyncImage(model = channel.logoUrl, contentDescription = null, modifier = Modifier.size(40.dp).clip(RoundedCornerShape(4.dp)))
+                    AsyncImage(model = channel.logoUrl, contentDescription = null, modifier = Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)))
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(channel.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -862,6 +862,6 @@ private const val HALF_HOUR_MS = 30 * 60 * 1000L
 private val CHANNEL_COLUMN = 220.dp
 private val ROW_HEIGHT = 64.dp
 private val MIN_BLOCK_WIDTH = 72.dp
-private val BLOCK_SHAPE = RoundedCornerShape(6.dp)
-private val CELL_SHAPE = RoundedCornerShape(8.dp)
+private val BLOCK_SHAPE = RoundedCornerShape(12.dp)
+private val CELL_SHAPE = RoundedCornerShape(14.dp)
 private val HALF_HOUR_WIDTH: Dp = (30 * MINUTE_DP).dp

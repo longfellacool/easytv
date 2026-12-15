@@ -272,13 +272,13 @@ private fun GameList(vm: TvViewModel, games: List<Game>, onPick: (Game) -> Unit)
 private fun GameCard(game: Game, matches: List<ChannelMatch>, onClick: () -> Unit, modifier: Modifier = Modifier) {
     var focused by remember { mutableStateOf(false) }
     val time = rememberTimeFormatter()
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(18.dp)
     Row(
         modifier
             .fillMaxWidth()
             .heightIn(min = 112.dp)
             .background(if (focused) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface, shape)
-            .border(if (focused) 3.dp else 1.dp, if (focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, shape)
+            .border(if (focused) 3.dp else 0.dp, if (focused) MaterialTheme.colorScheme.primary else Color.Transparent, shape)
             .onFocusChanged { focused = it.isFocused }
             .clickable(onClick = onClick)
             .padding(14.dp),
@@ -295,7 +295,7 @@ private fun GameCard(game: Game, matches: List<ChannelMatch>, onClick: () -> Uni
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Black,
                         color = Color.White,
-                        modifier = Modifier.background(Color(0xFFD32F2F), RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 1.dp),
+                        modifier = Modifier.background(Color(0xFFE53935), RoundedCornerShape(50)).padding(horizontal = 6.dp, vertical = 1.dp),
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(game.statusText, style = MaterialTheme.typography.bodyMedium, maxLines = 2)
@@ -354,13 +354,13 @@ private fun GameCard(game: Game, matches: List<ChannelMatch>, onClick: () -> Uni
 private fun FightCard(game: Game, matches: List<ChannelMatch>, onClick: () -> Unit, modifier: Modifier = Modifier) {
     var focused by remember { mutableStateOf(false) }
     val time = rememberTimeFormatter()
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(18.dp)
     Row(
         modifier
             .fillMaxWidth()
             .heightIn(min = 112.dp)
             .background(if (focused) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface, shape)
-            .border(if (focused) 3.dp else 1.dp, if (focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, shape)
+            .border(if (focused) 3.dp else 0.dp, if (focused) MaterialTheme.colorScheme.primary else Color.Transparent, shape)
             .onFocusChanged { focused = it.isFocused }
             .clickable(onClick = onClick)
             .padding(14.dp),
@@ -375,7 +375,7 @@ private fun FightCard(game: Game, matches: List<ChannelMatch>, onClick: () -> Un
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Black,
                     color = Color.White,
-                    modifier = Modifier.background(Color(0xFFD32F2F), RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 1.dp),
+                    modifier = Modifier.background(Color(0xFFE53935), RoundedCornerShape(50)).padding(horizontal = 6.dp, vertical = 1.dp),
                 )
                 GameState.POST -> Text("Finished", style = MaterialTheme.typography.titleMedium)
                 GameState.PRE -> {
@@ -444,12 +444,11 @@ private fun FightCard(game: Game, matches: List<ChannelMatch>, onClick: () -> Un
 @Composable
 private fun CompactGameCard(game: Game, matches: List<ChannelMatch>, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val time = rememberTimeFormatter()
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(18.dp)
     Column(
         modifier
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.surface, shape)
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
             .clickable(onClick = onClick)
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -464,7 +463,7 @@ private fun CompactGameCard(game: Game, matches: List<ChannelMatch>, onClick: ()
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Black,
                         color = Color.White,
-                        modifier = Modifier.background(Color(0xFFD32F2F), RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 1.dp),
+                        modifier = Modifier.background(Color(0xFFE53935), RoundedCornerShape(50)).padding(horizontal = 6.dp, vertical = 1.dp),
                     )
                     if (game.statusText.isNotBlank()) {
                         Spacer(Modifier.width(6.dp))

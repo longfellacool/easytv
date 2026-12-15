@@ -190,9 +190,10 @@ private fun ContinueCard(entry: WatchEntry, onClick: () -> Unit, onHold: () -> U
         Box(
             Modifier
                 .size(width = 250.dp, height = 140.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .focusLift(focused, 1.05f)
+                .clip(RoundedCornerShape(14.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant)
-                .border(if (focused) 4.dp else 0.dp, if (focused) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(10.dp)),
+                .border(if (focused) 3.dp else 0.dp, if (focused) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(14.dp)),
             contentAlignment = Alignment.Center,
         ) {
             Text(entry.name, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(8.dp))
@@ -354,9 +355,10 @@ private fun PosterCard(item: MetaItem, onClick: () -> Unit, modifier: Modifier =
         Box(
             Modifier
                 .size(width = 140.dp, height = 210.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .focusLift(focused, 1.06f)
+                .clip(RoundedCornerShape(14.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant)
-                .border(if (focused) 4.dp else 0.dp, if (focused) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(10.dp)),
+                .border(if (focused) 3.dp else 0.dp, if (focused) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(14.dp)),
             contentAlignment = Alignment.Center,
         ) {
             Text(item.name, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(8.dp))
