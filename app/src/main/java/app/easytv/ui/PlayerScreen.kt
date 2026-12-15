@@ -99,6 +99,8 @@ fun PlayerScreen(channel: Channel, vm: TvViewModel) {
     val player = remember {
         app.easytv.player.NuvioPlayer.build(context, live = true).apply { playWhenReady = true }
     }
+    /** Phone app: the name of the TV it's casting to, or null. */
+    var castingTo by remember { mutableStateOf<String?>(null) }
     DisposableEffect(Unit) { onDispose { player.release() } }
     PauseWhenInBackground(player)
     FullScreenVideo()
@@ -124,7 +126,7 @@ fun PlayerScreen(channel: Channel, vm: TvViewModel) {
         }.build()
         player.setMediaSource(DefaultMediaSourceFactory(dataSource).createMediaSource(item))
         player.prepare()
-        player.play()
+        if (castingTo == null) player.play() else player.pause()
     }
 
     DisposableEffect(player) {
@@ -279,6 +281,18 @@ fun PlayerScreen(channel: Channel, vm: TvViewModel) {
             )
         }
 
+        if (app.easytv.cast.Cast.AVAILABLE) {
+            app.easytv.cast.Cast.CastButton(
+                title = "${channel.number}  ${channel.name}",
+                url = channel.streamUrl,
+                live = true,
+                positionMs = { 0L },
+                onCasting = { name -> castingTo = name; if (name != null) player.pause() else player.play() },
+                modifier = Modifier.align(Alignment.TopEnd).padding(16.dp),
+            )
+            castingTo?.let { name -> CastingPanel(name, Modifier.align(Alignment.Center)) { app.easytv.cast.Cast.stop(context) } }
+        }
+
         AnimatedVisibility(
             visible = bannerUp,
             enter = fadeIn(),
@@ -371,8 +385,22 @@ private fun Banner(
     }
 }
 
+/** Shown on the phone while the picture is on the TV. */
+@Composable
+internal fun CastingPanel(name: String, modifier: Modifier = Modifier, onStop: () -> Unit) {
+    Column(
+        modifier.background(Color(0xE6101016), RoundedCornerShape(24.dp)).padding(28.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text("📺", fontSize = 44.sp)
+        Text("Playing on $name", color = Color.White, fontSize = 24.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+        androidx.compose.foundation.layout.Spacer(Modifier.size(16.dp))
+        androidx.compose.material3.Button(onClick = onStop) { Text("Stop casting") }
+    }
+}
+
 /** Splits Kodi-style "url|User-Agent=x&Referer=y" into the address and its request headers. */
-private fun splitHeaders(raw: String): Pair<String, Map<String, String>> {
+internal fun splitHeaders(raw: String): Pair<String, Map<String, String>> {
     val url = raw.substringBefore('|')
     val tail = raw.substringAfter('|', "")
     if (tail.isEmpty()) return url to emptyMap()

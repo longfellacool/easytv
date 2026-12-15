@@ -362,30 +362,39 @@ fun ChoiceDialog(
 }
 
 /**
- * Phone and tablet app only: while a video is on screen, turn sideways (landscape) and hide the
- * status and navigation bars; put both back afterwards. Swiping from an edge shows the bars.
+ * Phone and tablet app only, while a video is on screen: the picture follows the phone. Upright,
+ * it sits across the middle; turn the phone sideways and it fills the screen with the status and
+ * navigation bars hidden (swipe from an edge to see them). Works even with auto-rotate off.
  */
 @Composable
 fun FullScreenVideo() {
     if (!app.easytv.BuildConfig.IS_MOBILE) return
     val context = LocalContext.current
+    val landscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     androidx.compose.runtime.DisposableEffect(Unit) {
         val activity = context.findActivity()
-        if (activity == null) {
-            onDispose { }
-        } else {
-            val before = activity.requestedOrientation
-            activity.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            val bars = androidx.core.view.WindowCompat.getInsetsController(activity.window, activity.window.decorView)
-            bars.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            bars.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
-            onDispose {
-                bars.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
-                activity.requestedOrientation = before
-            }
+        val before = activity?.requestedOrientation
+        activity?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+        if (activity != null && !landscape && !rotateHintShown) {
+            rotateHintShown = true
+            android.widget.Toast.makeText(context, "Turn your phone sideways for full screen", android.widget.Toast.LENGTH_LONG).show()
         }
+        onDispose { if (activity != null && before != null) activity.requestedOrientation = before }
+    }
+    androidx.compose.runtime.DisposableEffect(landscape) {
+        val activity = context.findActivity()
+        val bars = activity?.let { androidx.core.view.WindowCompat.getInsetsController(it.window, it.window.decorView) }
+        if (bars != null) {
+            bars.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            if (landscape) bars.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            else bars.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+        }
+        onDispose { bars?.show(androidx.core.view.WindowInsetsCompat.Type.systemBars()) }
     }
 }
+
+/** The "turn sideways" tip shows once each time the app is opened. */
+private var rotateHintShown = false
 
 private tailrec fun android.content.Context.findActivity(): android.app.Activity? = when (this) {
     is android.app.Activity -> this

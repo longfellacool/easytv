@@ -67,6 +67,7 @@ fun MoviePlayerScreen(title: String, stream: StreamOption, startAtMs: Long, vm: 
     // Auto-play next episode: a countdown over the end credits.
     val nextLabel = remember(stream) { vm.nextEpisodeLabel() }
     val videoId = remember(stream) { vm.playingVideoId() }
+    var castingTo by remember { mutableStateOf<String?>(null) }
     var nextCountdown by remember(stream) { mutableStateOf<Int?>(null) }
     var nextDismissed by remember(stream) { mutableStateOf(false) }
 
@@ -178,6 +179,18 @@ fun MoviePlayerScreen(title: String, stream: StreamOption, startAtMs: Long, vm: 
                 Text("Loading $title…", style = MaterialTheme.typography.titleLarge, color = Color.White)
                 Text(stream.title, style = MaterialTheme.typography.bodyMedium, color = EasyColors.SoftText, maxLines = 1)
             }
+        }
+
+        if (app.easytv.cast.Cast.AVAILABLE) {
+            app.easytv.cast.Cast.CastButton(
+                title = title,
+                url = stream.url,
+                live = false,
+                positionMs = { player.currentPosition },
+                onCasting = { name -> castingTo = name; if (name != null) player.pause() else player.play() },
+                modifier = Modifier.align(Alignment.TopEnd).padding(16.dp),
+            )
+            castingTo?.let { name -> CastingPanel(name, Modifier.align(Alignment.Center)) { app.easytv.cast.Cast.stop(context) } }
         }
 
         val countdown = nextCountdown

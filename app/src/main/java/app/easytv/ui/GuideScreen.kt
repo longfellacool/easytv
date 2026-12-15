@@ -118,6 +118,7 @@ fun GuideScreen(vm: TvViewModel) {
             } else {
                 WideGuide(vm, isTv, now, onOpenSettings = vm::openSettings, onHoldChannel = { favouriteAsk = it }, onHoldGroup = { hideAsk = it })
             }
+            MultiViewBar(vm, Modifier.align(Alignment.BottomCenter))
         }
     }
 
@@ -133,6 +134,11 @@ fun GuideScreen(vm: TvViewModel) {
             },
             onConfirm = { vm.toggleFavourite(channel); favouriteAsk = null },
             onDismiss = { favouriteAsk = null },
+            extra = when {
+                vm.inMultiView(channel) -> "⊞  Take out of Multi-view"
+                vm.multiView.size >= 4 -> null
+                else -> "⊞  Add to Multi-view (${vm.multiView.size + 1} of 4)"
+            }?.let { label -> label to { vm.toggleMultiView(channel); favouriteAsk = null } },
         )
     }
     hideAsk?.let { group ->

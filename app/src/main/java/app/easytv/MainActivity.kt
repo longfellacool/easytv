@@ -82,6 +82,7 @@ class MainActivity : ComponentActivity() {
                         Screen.Sports -> SportsHubScreen(vm)
                         Screen.Movies -> MoviesScreen(vm, showsTab = false)
                         Screen.Shows -> MoviesScreen(vm, showsTab = true)
+                        Screen.MultiView -> app.easytv.ui.MultiViewScreen(vm)
                         is Screen.WatchingMovie -> MoviePlayerScreen(screen.title, screen.stream, screen.startAtMs, vm)
                         is Screen.Watching -> PlayerScreen(screen.channel, vm)
                     }

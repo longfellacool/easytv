@@ -80,6 +80,8 @@ sealed interface Screen {
     data object Sports : Screen
     data object Movies : Screen
     data class WatchingMovie(val title: String, val stream: StreamOption, val startAtMs: Long = 0L) : Screen
+    /** Two to four live channels at once. */
+    data object MultiView : Screen
     /** The TV SHOWS tab (the same screen as Movies, showing TV shows). */
     data object Shows : Screen
     data class Watching(val channel: Channel) : Screen
@@ -590,6 +592,36 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
             FAVOURITES -> allChannels.filter { it.id in favouriteIds }
             else -> allChannels.filter { it.categoryId == id }
         }
+    }
+
+    // ==== Multi-view =============================================================================
+
+    /** Channels picked for Multi-view (up to 4). */
+    val multiView = androidx.compose.runtime.mutableStateListOf<Channel>()
+    /** Which Multi-view tile has the sound. */
+    var multiAudio by androidx.compose.runtime.mutableIntStateOf(0)
+
+    fun inMultiView(channel: Channel) = multiView.any { it.id == channel.id }
+
+    fun toggleMultiView(channel: Channel) {
+        val i = multiView.indexOfFirst { it.id == channel.id }
+        if (i >= 0) {
+            multiView.removeAt(i)
+            if (multiAudio >= multiView.size) multiAudio = 0
+        } else if (multiView.size < 4) {
+            multiView += channel
+        }
+    }
+
+    fun openMultiView() {
+        if (multiView.size >= 2) { multiAudio = 0; screen = Screen.MultiView }
+    }
+
+    fun closeMultiView() = goHome()
+
+    fun clearMultiView() {
+        multiView.clear()
+        multiAudio = 0
     }
 
     // ==== Sleep timer ===========================================================================

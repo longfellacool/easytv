@@ -111,6 +111,9 @@ dependencies {
     implementation(libs.zxing.core)
     // Phone and tablet app only: Google's QR scanner for "Link another device" (no camera permission needed).
     "mobileImplementation"(libs.code.scanner)
+    // Phone and tablet app only: Chromecast / Google TV casting.
+    "mobileImplementation"("com.google.android.gms:play-services-cast-framework:22.0.0")
+    "mobileImplementation"("androidx.mediarouter:mediarouter:1.7.0")
     // Nuvio's FFmpeg audio decoder for Media3 (from NuvioPlusIPTV, GPL-3.0; see libs/NUVIO-FFMPEG-NOTICE.md):
     // plays Dolby Digital, Dolby Digital Plus, DTS and TrueHD sound that TV boxes can't decode themselves.
     implementation(libs.media3.decoder)
