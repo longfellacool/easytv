@@ -64,6 +64,11 @@ fun MoviePlayerScreen(title: String, stream: StreamOption, startAtMs: Long, vm: 
     val context = LocalContext.current
     var loading by remember(stream) { mutableStateOf(true) }
     var error by remember(stream) { mutableStateOf<String?>(null) }
+    // Auto-play next episode: a countdown over the end credits.
+    val nextLabel = remember(stream) { vm.nextEpisodeLabel() }
+    val videoId = remember(stream) { vm.playingVideoId() }
+    var nextCountdown by remember(stream) { mutableStateOf<Int?>(null) }
+    var nextDismissed by remember(stream) { mutableStateOf(false) }
 
     val player = remember(stream) {
         NuvioPlayer.build(
@@ -83,7 +88,10 @@ fun MoviePlayerScreen(title: String, stream: StreamOption, startAtMs: Long, vm: 
             override fun onPlaybackStateChanged(state: Int) {
                 loading = state == Player.STATE_BUFFERING || state == Player.STATE_IDLE
                 if (state == Player.STATE_READY) { error = null; if (startedAt == 0L) startedAt = System.currentTimeMillis() }
-                if (state == Player.STATE_ENDED) { vm.markFinished(); vm.stopMovie() }
+                if (state == Player.STATE_ENDED) {
+                    if (!nextDismissed && vm.nextEpisode() != null) vm.playNextEpisode()
+                    else { vm.markFinished(); vm.stopMovie() }
+                }
             }
             override fun onPlayerError(e: PlaybackException) {
                 loading = false
@@ -96,15 +104,30 @@ fun MoviePlayerScreen(title: String, stream: StreamOption, startAtMs: Long, vm: 
         onDispose {
             player.removeListener(listener)
             // Remember the spot on the way out (Back, Home, or moving to another source).
-            if (player.playbackState != Player.STATE_ENDED && player.duration > 0) vm.saveMovieProgress(player.currentPosition, player.duration)
+            if (player.playbackState != Player.STATE_ENDED && player.duration > 0) vm.saveMovieProgress(player.currentPosition, player.duration, videoId)
             player.release()
+        }
+    }
+    if (nextLabel != null) {
+        LaunchedEffect(player) {
+            while (true) {
+                delay(1_000)
+                val left = player.duration - player.currentPosition
+                val counting = nextCountdown
+                when {
+                    nextDismissed || player.duration <= 0 -> Unit
+                    counting == null && left in 1..30_000 && player.isPlaying -> nextCountdown = 15
+                    counting != null && counting <= 1 -> { nextCountdown = 0; vm.playNextEpisode(); break }
+                    counting != null -> nextCountdown = counting - 1
+                }
+            }
         }
     }
     // ...and every 10 seconds while it plays, in case the TV is switched off at the wall.
     LaunchedEffect(player) {
         while (true) {
             delay(10_000)
-            if (player.isPlaying && player.duration > 0) vm.saveMovieProgress(player.currentPosition, player.duration)
+            if (player.isPlaying && player.duration > 0) vm.saveMovieProgress(player.currentPosition, player.duration, videoId)
         }
     }
     PauseWhenInBackground(player)
@@ -154,6 +177,24 @@ fun MoviePlayerScreen(title: String, stream: StreamOption, startAtMs: Long, vm: 
                 Spacer(Modifier.height(14.dp))
                 Text("Loading $title…", style = MaterialTheme.typography.titleLarge, color = Color.White)
                 Text(stream.title, style = MaterialTheme.typography.bodyMedium, color = EasyColors.SoftText, maxLines = 1)
+            }
+        }
+
+        val countdown = nextCountdown
+        if (nextLabel != null && countdown != null && countdown > 0 && !nextDismissed && error == null) {
+            val playNow = remember { FocusRequester() }
+            LaunchedEffect(Unit) { awaitFrame(); runCatching { playNow.requestFocus() } }
+            Column(
+                Modifier.align(Alignment.BottomEnd).padding(32.dp)
+                    .background(Color(0xE6101016), RoundedCornerShape(20.dp)).padding(22.dp),
+            ) {
+                Text("Next episode in $countdown", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+                Text(nextLabel, style = MaterialTheme.typography.titleLarge, color = Color.White, maxLines = 1)
+                Spacer(Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Button(onClick = { nextCountdown = 0; vm.playNextEpisode() }, modifier = Modifier.focusRequester(playNow)) { Text("▶  Play now") }
+                    OutlinedButton(onClick = { nextDismissed = true; nextCountdown = null }) { Text("Cancel") }
+                }
             }
         }
 

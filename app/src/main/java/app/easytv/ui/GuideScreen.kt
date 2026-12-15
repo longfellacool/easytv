@@ -111,7 +111,7 @@ fun GuideScreen(vm: TvViewModel) {
     val now = rememberNow()
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        HomeMenu(HomeTab.GUIDE, onGuide = {}, onSports = vm::openSports, onMovies = vm::openMovies, onSettings = vm::openSettings, onShows = vm::openShows)
+        HomeMenu(HomeTab.GUIDE, onGuide = {}, onSports = vm::openSports, onMovies = vm::openMovies, onSettings = vm::openSettings, onShows = vm::openShows, onSleep = vm::openSleepMenu, sleepOn = vm.sleepAt > 0L)
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
             if (maxWidth < 600.dp) {
                 CompactGuide(vm, now, onHoldChannel = { favouriteAsk = it })
@@ -137,11 +137,15 @@ fun GuideScreen(vm: TvViewModel) {
     }
     hideAsk?.let { group ->
         ChoiceDialog(
-            title = "Hide \"${group.name}\"?",
-            message = "This group and its channels will be removed from Live TV. You can show it again in Settings.",
+            title = group.name,
+            message = "Hide this group (you can show it again in Settings), or lock it so it needs your PIN.",
             confirm = "Hide",
             onConfirm = { vm.hideCategory(group.id); hideAsk = null },
             onDismiss = { hideAsk = null },
+            extra = (if (vm.isGroupLockedByHand(group.id)) "🔓  Unlock this group" else "🔒  Lock with PIN") to {
+                vm.toggleGroupLock(group.id)
+                hideAsk = null
+            },
         )
     }
 }

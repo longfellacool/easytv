@@ -93,6 +93,12 @@ class MainActivity : ComponentActivity() {
                     // Update offers only appear on the guide (or the "can't connect" screen),
                     // never on top of a programme someone is watching.
                     if (vm.screen == Screen.Guide || vm.screen == Screen.Sports || vm.screen == Screen.Movies || vm.screen == Screen.Shows || vm.screen is Screen.CannotConnect) UpdateDialog(vm)
+
+                    // PIN box, sleep timer menu and the "turning off soon" message.
+                    app.easytv.ui.ComfortOverlays(vm)
+                    if (vm.sleepNow) {
+                        androidx.compose.runtime.LaunchedEffect(Unit) { vm.sleepDone(); finish() }
+                    }
                 }
             }
         }

@@ -213,6 +213,8 @@ private fun ProviderList(
     }
 
     Spacer(Modifier.height(32.dp))
+    ComfortSettingsSection(vm)
+    Spacer(Modifier.height(32.dp))
     LinkSendSection(vm)
     Spacer(Modifier.height(32.dp))
     ChannelsSection(vm)

@@ -93,6 +93,8 @@ fun MoviesScreen(vm: TvViewModel, showsTab: Boolean) {
             onMovies = if (showsTab) vm::openMovies else ({}),
             onSettings = vm::openSettings,
             onShows = if (showsTab) ({}) else vm::openShows,
+            onSleep = vm::openSleepMenu,
+            sleepOn = vm.sleepAt > 0L,
         )
         if (rows.isEmpty() && started.isEmpty() && vm.addons.isEmpty()) {
             NoAddons(vm)
@@ -114,7 +116,15 @@ fun MoviesScreen(vm: TvViewModel, showsTab: Boolean) {
                             if (!focusedOnce) LaunchedEffect(Unit) { awaitFrame(); runCatching { first.requestFocus() }; focusedOnce = true }
                             ContinueRow(started, first, onOpen = vm::resume, onHold = { removing = it })
                         }
-                    } else if (rows.isEmpty()) {
+                    }
+                    val saved = vm.myList.filter { it.isSeries == showsTab }
+                    if (saved.isNotEmpty()) {
+                        item(key = "mylist") {
+                            if (started.isEmpty() && !focusedOnce) LaunchedEffect(Unit) { awaitFrame(); runCatching { first.requestFocus() }; focusedOnce = true }
+                            CatalogRow("My List", saved, firstFocus = if (started.isEmpty()) first else null, onOpen = vm::openMovie)
+                        }
+                    }
+                    if (started.isEmpty() && saved.isEmpty() && rows.isEmpty()) {
                         item(key = "none") {
                             Text(
                                 if (showsTab) "None of your add-ons list TV shows. Cinemeta does — add it in Settings."
@@ -127,7 +137,7 @@ fun MoviesScreen(vm: TvViewModel, showsTab: Boolean) {
                     items(rows, key = { it.key }) { row ->
                         LaunchedEffect(row.key) { vm.ensureCatalog(row) }
                         val items = vm.catalogItems[row.key]
-                        val isFirstRow = row.key == rows.first().key && started.isEmpty()
+                        val isFirstRow = row.key == rows.first().key && started.isEmpty() && saved.isEmpty()
                         if (isFirstRow && !items.isNullOrEmpty() && !focusedOnce) {
                             LaunchedEffect(Unit) { awaitFrame(); runCatching { first.requestFocus() }; focusedOnce = true }
                         }
@@ -452,6 +462,8 @@ private fun TitlePage(vm: TvViewModel, title: MetaItem) {
                     }
                     Spacer(Modifier.height(24.dp))
                     PlayStatus(vm, showPlayButton = !title.isSeries)
+                    Spacer(Modifier.height(12.dp))
+                    MyListButton(vm, title)
                     if (title.isSeries) {
                         Spacer(Modifier.height(16.dp))
                         Episodes(vm, title)
@@ -491,6 +503,8 @@ private fun CompactTitlePage(vm: TvViewModel, title: MetaItem) {
         }
         Spacer(Modifier.height(18.dp))
         PlayStatus(vm, showPlayButton = !title.isSeries)
+        Spacer(Modifier.height(12.dp))
+        MyListButton(vm, title)
         if (title.isSeries) {
             Spacer(Modifier.height(16.dp))
             Episodes(vm, title)
@@ -746,5 +760,14 @@ private fun LinkPicker(vm: TvViewModel) {
             Spacer(Modifier.height(12.dp))
             OutlinedButton(onClick = vm::closeLinkPicker) { Text("Back") }
         }
+    }
+}
+
+/** Save to (or take off) My List, to watch later. */
+@Composable
+private fun MyListButton(vm: TvViewModel, title: MetaItem) {
+    val saved = vm.inMyList(title)
+    OutlinedButton(onClick = { vm.toggleMyList(title) }) {
+        Text(if (saved) "✓  In My List" else "＋  Add to My List", color = if (saved) MaterialTheme.colorScheme.primary else Color.White)
     }
 }

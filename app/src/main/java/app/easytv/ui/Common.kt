@@ -343,6 +343,7 @@ fun ChoiceDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
     dismiss: String = "Cancel",
+    extra: Pair<String, () -> Unit>? = null,
 ) {
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { kotlinx.coroutines.android.awaitFrame(); runCatching { focus.requestFocus() } }
@@ -353,6 +354,7 @@ fun ChoiceDialog(
         confirmButton = {
             androidx.compose.foundation.layout.Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
                 BigButton(confirm, onClick = onConfirm, modifier = Modifier.fillMaxWidth().focusRequester(focus))
+                extra?.let { (label, action) -> BigButton(label, onClick = action, modifier = Modifier.fillMaxWidth()) }
                 BigButton(dismiss, onClick = onDismiss, modifier = Modifier.fillMaxWidth())
             }
         },

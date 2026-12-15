@@ -25,6 +25,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -64,6 +65,9 @@ fun HomeMenu(
     onSettings: () -> Unit,
     modifier: Modifier = Modifier,
     onShows: () -> Unit = {},
+    /** The moon button: opens the sleep timer. [sleepOn] makes it yellow while a timer runs. */
+    onSleep: (() -> Unit)? = null,
+    sleepOn: Boolean = false,
 ) {
     val now = rememberNow()
     val time = rememberTimeFormatter()
@@ -86,6 +90,10 @@ fun HomeMenu(
                 Spacer(Modifier.weight(1f))
                 ClockPill(time(now), small = true)
                 Spacer(Modifier.width(8.dp))
+                if (onSleep != null) {
+                    RoundIconButton(Icons.Rounded.Bedtime, "Sleep timer", onSleep, size = 40, lit = sleepOn)
+                    Spacer(Modifier.width(8.dp))
+                }
                 RoundIconButton(Icons.Rounded.Settings, "Settings", onSettings, size = 40)
             }
             Row(
@@ -119,6 +127,10 @@ fun HomeMenu(
         Spacer(Modifier.weight(1f))
         ClockPill(time(now), small = false)
         Spacer(Modifier.width(12.dp))
+        if (onSleep != null) {
+            RoundIconButton(Icons.Rounded.Bedtime, "Sleep timer", onSleep, size = 48, lit = sleepOn)
+            Spacer(Modifier.width(10.dp))
+        }
         RoundIconButton(Icons.Rounded.Settings, "Settings", onSettings, size = 48)
     }
 }
@@ -185,7 +197,7 @@ private fun ClockPill(text: String, small: Boolean) {
 }
 
 @Composable
-private fun RoundIconButton(icon: ImageVector, description: String, onClick: () -> Unit, size: Int) {
+private fun RoundIconButton(icon: ImageVector, description: String, onClick: () -> Unit, size: Int, lit: Boolean = false) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     Box(
@@ -194,10 +206,11 @@ private fun RoundIconButton(icon: ImageVector, description: String, onClick: () 
             .size(size.dp)
             .clip(CircleShape)
             .background(if (focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface)
+            .then(if (lit && !focused) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, CircleShape) else Modifier)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription = description, tint = if (focused) Color.Black else Color.White, modifier = Modifier.size((size * 0.5f).dp))
+        Icon(icon, contentDescription = description, tint = if (focused) Color.Black else if (lit) MaterialTheme.colorScheme.primary else Color.White, modifier = Modifier.size((size * 0.5f).dp))
     }
 }
 

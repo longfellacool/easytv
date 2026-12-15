@@ -29,6 +29,8 @@ import app.easytv.addons.AddonStore
 import app.easytv.addons.LinkChecker
 import app.easytv.addons.WatchProgressStore
 import app.easytv.addons.WatchEntry
+import app.easytv.addons.MyListStore
+import app.easytv.comfort.LockStore
 import app.easytv.addons.Episode
 import app.easytv.addons.MetaItem
 import app.easytv.addons.StreamOption
@@ -296,6 +298,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
             "logins" to store.exportForLink(),
             "addons" to addonStore.exportForLink(),
             "watching" to watchStore.exportForLink(),
+            "mylist" to myListStore.exportForLink(),
         ),
     )
 
@@ -307,7 +310,8 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         val providers = (bundle["logins"] as? kotlinx.serialization.json.JsonObject)?.let { store.importFromLink(it) } ?: 0
         val addonCount = (bundle["addons"] as? kotlinx.serialization.json.JsonObject)?.let { addonStore.importFromLink(it) } ?: 0
         (bundle["watching"] as? kotlinx.serialization.json.JsonObject)?.let { watchStore.importFromLink(it) }
-        viewModelScope.launch(Dispatchers.Main) { continueWatching = watchStore.entries() }
+        (bundle["mylist"] as? kotlinx.serialization.json.JsonArray)?.let { myListStore.importFromLink(it) }
+        viewModelScope.launch(Dispatchers.Main) { continueWatching = watchStore.entries(); myList = myListStore.items() }
         val from = (bundle["from"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: "the other device"
         viewModelScope.launch(Dispatchers.Main) {
             delay(2_500) // let the "All set" message be read
@@ -326,6 +330,10 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
     // ==== Settings ==============================================================================
 
     fun openSettings() {
+        if (lockStore.hasPin && lockStore.lockSettings && !unlocked) {
+            askPin("Enter your PIN to open Settings") { openSettings() }
+            return
+        }
         testResult = null
         testError = null
         screen = Screen.Settings
@@ -499,10 +507,12 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         store.active()?.id?.let { pid ->
             favouriteIds = store.favourites(pid)
             hiddenCategoryIds = store.hiddenGroups(pid)
+            lockedGroupIds = lockStore.lockedGroups(pid)
         }
         val remembered = store.lastCategoryId ?: selectedCategoryId
         showCategory(
             if (remembered == ALL || remembered == FAVOURITES || visibleCategories.any { it.id == remembered }) remembered else ALL,
+            ask = false,
         )
         programmes.clear()
         programmesLoadedAt.clear()
@@ -562,16 +572,162 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
 
     // ==== Guide data ============================================================================
 
-    fun showCategory(id: String) {
+    fun showCategory(id: String) = showCategory(id, ask = true)
+
+    private fun showCategory(id: String, ask: Boolean) {
+        if (id != ALL && id != FAVOURITES && isLockedGroup(id) && !unlocked) {
+            if (ask) {
+                askPin("Enter your PIN to open \"${categories.firstOrNull { it.id == id }?.name ?: "this group"}\"") { showCategory(id, ask = false) }
+                return
+            }
+            if (!unlocked) return showCategory(ALL, ask = false)
+        }
         selectedCategoryId = id
         store.lastCategoryId = id
         channelsShown = when (id) {
-            // "All channels" leaves out the groups the viewer hid.
-            ALL -> allChannels.filter { it.categoryId == null || it.categoryId !in hiddenCategoryIds }
+            // "All channels" leaves out the groups the viewer hid, and locked ones until the PIN is entered.
+            ALL -> allChannels.filter { it.categoryId == null || (it.categoryId !in hiddenCategoryIds && (unlocked || !isLockedGroup(it.categoryId))) }
             FAVOURITES -> allChannels.filter { it.id in favouriteIds }
             else -> allChannels.filter { it.categoryId == id }
         }
     }
+
+    // ==== Sleep timer ===========================================================================
+
+    /** When Easy TV will switch itself off (0 = timer off). */
+    var sleepAt by mutableStateOf(0L)
+        private set
+    /** The one-minute "turning off soon" message is showing. */
+    var sleepWarning by mutableStateOf(false)
+        private set
+    /** Time's up: the screen closes the app. */
+    var sleepNow by mutableStateOf(false)
+        private set
+    var sleepMenuOpen by mutableStateOf(false)
+        private set
+    private var sleepJob: Job? = null
+
+    fun openSleepMenu() { sleepMenuOpen = true }
+    fun closeSleepMenu() { sleepMenuOpen = false }
+
+    /** 0 turns the timer off. */
+    fun setSleepTimer(minutes: Int) {
+        sleepJob?.cancel()
+        sleepWarning = false
+        sleepMenuOpen = false
+        if (minutes <= 0) { sleepAt = 0L; return }
+        sleepAt = System.currentTimeMillis() + minutes * 60_000L
+        sleepJob = viewModelScope.launch {
+            delay((sleepAt - System.currentTimeMillis() - 60_000L).coerceAtLeast(0L))
+            sleepWarning = true
+            delay((sleepAt - System.currentTimeMillis()).coerceAtLeast(0L))
+            sleepWarning = false
+            sleepAt = 0L
+            sleepNow = true
+        }
+    }
+
+    fun sleepDone() { sleepNow = false }
+
+        // ==== PIN lock ==============================================================================
+
+    private val lockStore = LockStore(app)
+
+    /** The PIN was entered recently (stays open for 30 minutes, or until Lock now). */
+    private var unlockedUntil by mutableStateOf(0L)
+    val unlocked: Boolean get() = !lockStore.hasPin || System.currentTimeMillis() < unlockedUntil
+
+    var hasPin by mutableStateOf(lockStore.hasPin)
+        private set
+    var lockSettingsOn by mutableStateOf(lockStore.lockSettings)
+        private set
+    var lockAdultOn by mutableStateOf(lockStore.lockAdult)
+        private set
+    private var lockedGroupIds by mutableStateOf(store.active()?.id?.let { lockStore.lockedGroups(it) }.orEmpty())
+
+    /** A PIN box on screen: what it's for, and what happens once the right PIN is typed. */
+    data class PinPrompt(val title: String, val creating: Boolean, val onSuccess: () -> Unit)
+    var pinPrompt by mutableStateOf<PinPrompt?>(null)
+        private set
+
+    fun isLockedGroup(id: String?): Boolean {
+        if (id == null || !lockStore.hasPin) return false
+        if (id in lockedGroupIds) return true
+        return lockAdultOn && categories.firstOrNull { it.id == id }?.name?.let(LockStore::looksAdult) == true
+    }
+
+    private fun askPin(title: String, then: () -> Unit) {
+        pinPrompt = PinPrompt(title, creating = false, onSuccess = then)
+    }
+
+    /** Settings: make a new PIN (or change it). */
+    fun createPin(then: () -> Unit = {}) {
+        pinPrompt = PinPrompt("Choose a 4-digit PIN", creating = true, onSuccess = then)
+    }
+
+    /** Returns false if the PIN was wrong. */
+    fun submitPin(pin: String): Boolean {
+        val prompt = pinPrompt ?: return false
+        if (prompt.creating) {
+            lockStore.setPin(pin)
+            hasPin = true
+        } else if (!lockStore.checkPin(pin)) {
+            return false
+        }
+        unlockedUntil = System.currentTimeMillis() + 30 * 60_000L
+        pinPrompt = null
+        prompt.onSuccess()
+        return true
+    }
+
+    /** Runs [then] straight away if the PIN was entered recently, or after asking for it. */
+    fun requirePin(then: () -> Unit) {
+        if (unlocked) then() else askPin("Enter your PIN", then)
+    }
+
+        fun cancelPin() {
+        pinPrompt = null
+    }
+
+    fun lockNow() {
+        unlockedUntil = 0L
+        if (isLockedGroup(selectedCategoryId)) showCategory(ALL, ask = false) else showCategory(selectedCategoryId, ask = false)
+    }
+
+    fun turnOffPin() {
+        lockStore.clear()
+        hasPin = false
+        lockSettingsOn = false
+        lockAdultOn = lockStore.lockAdult
+        lockedGroupIds = emptySet()
+        showCategory(selectedCategoryId, ask = false)
+    }
+
+    fun setLockSettings(on: Boolean) { lockStore.lockSettings = on; lockSettingsOn = on }
+
+    fun setLockAdult(on: Boolean) {
+        lockStore.lockAdult = on
+        lockAdultOn = on
+        showCategory(selectedCategoryId, ask = false)
+    }
+
+    /** Hold a group in the guide → "Lock with PIN" (makes a PIN first if there isn't one). */
+    fun toggleGroupLock(id: String) {
+        val pid = store.active()?.id ?: return
+        val change = {
+            lockedGroupIds = if (id in lockedGroupIds) lockedGroupIds - id else lockedGroupIds + id
+            lockStore.setLockedGroups(pid, lockedGroupIds)
+            unlockedUntil = 0L
+            showCategory(if (selectedCategoryId == id && id in lockedGroupIds) ALL else selectedCategoryId, ask = false)
+        }
+        when {
+            !lockStore.hasPin -> createPin(change)
+            unlocked -> change()
+            else -> askPin("Enter your PIN") { change() }
+        }
+    }
+
+    fun isGroupLockedByHand(id: String) = id in lockedGroupIds
 
     // ==== Favourites and hidden groups ==========================================================
 
@@ -703,6 +859,21 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
     var continueWatching by mutableStateOf(watchStore.entries())
         private set
 
+    // ---- My List ----
+
+    private val myListStore = MyListStore(app)
+
+    /** Movies and shows saved to watch later, newest first. */
+    var myList by mutableStateOf(myListStore.items())
+        private set
+
+    fun inMyList(item: MetaItem): Boolean = myList.any { it.id == item.id && it.type == item.type }
+
+    fun toggleMyList(item: MetaItem) {
+        if (inMyList(item)) myListStore.remove(item) else myListStore.add(item)
+        myList = myListStore.items()
+    }
+
     /** Where you stopped in a movie or episode (position, length), or null. */
     fun watchedSpot(videoId: String): Pair<Long, Long>? = watchStore.spot(videoId)
 
@@ -728,9 +899,14 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
     private data class Playing(val item: MetaItem, val videoId: String, val episodeLabel: String?)
     private var playing: Playing? = null
 
+    /** The movie or episode id that's playing, for the player to label its saves with. */
+    fun playingVideoId(): String? = playing?.videoId
+
     /** Called by the player every few seconds and when it closes. */
-    fun saveMovieProgress(positionMs: Long, durationMs: Long) {
+    fun saveMovieProgress(positionMs: Long, durationMs: Long, videoId: String? = null) {
         val p = playing ?: return
+        // The player closing after "Play next episode" must not save onto the new episode.
+        if (videoId != null && videoId != p.videoId) return
         if (durationMs <= 0 || positionMs < 30_000) return
         if (positionMs >= durationMs * 0.93 || durationMs - positionMs < 90_000) {
             markFinished()
@@ -764,6 +940,25 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         } else null
         watchStore.finished(item.type, item.id, p.videoId, next)
         continueWatching = watchStore.entries()
+    }
+
+    /** The episode after the one playing, if a show's episode is playing and there is one. */
+    fun nextEpisode(): Episode? {
+        val p = playing ?: return null
+        val show = selectedMovie?.takeIf { it.id == p.item.id && it.isSeries } ?: return null
+        val sorted = show.episodes.sortedWith(compareBy<Episode>({ it.season == 0 }, { it.season }, { it.episode }))
+        val i = sorted.indexOfFirst { it.id == p.videoId }
+        return if (i >= 0) sorted.getOrNull(i + 1) else null
+    }
+
+    fun nextEpisodeLabel(): String? = nextEpisode()?.let(::episodeLabel)
+
+    /** Auto-play: this episode is done, start the next one (it plays from the beginning). */
+    fun playNextEpisode() {
+        val next = nextEpisode() ?: return
+        markFinished()
+        screen = mediaScreen
+        playEpisode(next, fromStart = true)
     }
 
     private fun episodeLabel(ep: Episode) = "S${ep.season} E${ep.episode} · ${ep.title}"

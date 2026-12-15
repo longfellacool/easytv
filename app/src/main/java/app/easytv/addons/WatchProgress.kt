@@ -182,3 +182,63 @@ class WatchProgressStore(context: Context) {
         }
     }
 }
+
+/** "My List": movies and shows saved to watch later, newest first. Kept on this device. */
+class MyListStore(context: Context) {
+    private val prefs = context.getSharedPreferences("easytv_mylist", Context.MODE_PRIVATE)
+
+    @Synchronized
+    fun items(): List<MetaItem> = runCatching {
+        (Json.parseToJsonElement(prefs.getString("items", "[]")!!) as JsonArray).mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            fun s(k: String) = (o[k] as? JsonPrimitive)?.contentOrNull
+            MetaItem(
+                id = s("id") ?: return@mapNotNull null,
+                type = s("type") ?: return@mapNotNull null,
+                name = s("name") ?: return@mapNotNull null,
+                poster = s("poster"),
+                background = s("background"),
+                description = null,
+                releaseInfo = s("releaseInfo"),
+                rating = null,
+                runtime = null,
+                genres = emptyList(),
+            )
+        }
+    }.getOrDefault(emptyList())
+
+    @Synchronized
+    fun add(item: MetaItem) = write(listOf(item) + items().filterNot { it.id == item.id && it.type == item.type })
+
+    @Synchronized
+    fun remove(item: MetaItem) = write(items().filterNot { it.id == item.id && it.type == item.type })
+
+    @Synchronized
+    fun exportForLink(): JsonArray = runCatching { Json.parseToJsonElement(prefs.getString("items", "[]")!!) as JsonArray }.getOrDefault(JsonArray(emptyList()))
+
+    @Synchronized
+    fun importFromLink(a: JsonArray) {
+        val mine = items()
+        prefs.edit().putString("items", a.toString()).apply()
+        val theirs = items()
+        write(mine + theirs.filterNot { t -> mine.any { it.id == t.id && it.type == t.type } })
+    }
+
+    private fun write(list: List<MetaItem>) {
+        val arr = JsonArray(
+            list.take(200).map { i ->
+                JsonObject(
+                    buildMap {
+                        put("id", JsonPrimitive(i.id))
+                        put("type", JsonPrimitive(i.type))
+                        put("name", JsonPrimitive(i.name))
+                        i.poster?.let { put("poster", JsonPrimitive(it)) }
+                        i.background?.let { put("background", JsonPrimitive(it)) }
+                        i.releaseInfo?.let { put("releaseInfo", JsonPrimitive(it)) }
+                    },
+                )
+            },
+        )
+        prefs.edit().putString("items", arr.toString()).apply()
+    }
+}
