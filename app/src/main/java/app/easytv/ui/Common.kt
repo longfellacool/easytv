@@ -404,3 +404,19 @@ private tailrec fun android.content.Context.findActivity(): android.app.Activity
 
 /** "Hold OK" on a TV, "Press and hold" on a phone or tablet. */
 val holdWords: String get() = if (app.easytv.BuildConfig.IS_MOBILE) "Press and hold" else "Hold OK"
+
+/**
+ * Phone and tablet app only: draws [content] smaller — spacing and writing together, so it stays
+ * in proportion — to fit more on a small screen. Upright the guide is drawn at [portrait] size,
+ * sideways (where height is short) at [landscape]. The TV app is left exactly as it is.
+ */
+@Composable
+fun PhoneCompact(portrait: Float = 0.86f, landscape: Float = 0.74f, content: @Composable () -> Unit) {
+    if (!app.easytv.BuildConfig.IS_MOBILE) return content()
+    val sideways = androidx.compose.ui.platform.LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val scale = if (sideways) landscape else portrait
+    val d = androidx.compose.ui.platform.LocalDensity.current
+    androidx.compose.runtime.CompositionLocalProvider(
+        androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(d.density * scale, d.fontScale * scale),
+    ) { content() }
+}

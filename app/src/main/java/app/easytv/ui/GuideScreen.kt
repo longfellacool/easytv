@@ -105,6 +105,8 @@ import kotlinx.coroutines.delay
  */
 @Composable
 fun GuideScreen(vm: TvViewModel) {
+    // Phone app: everything a bit smaller so more channels fit.
+    PhoneCompact {
     var favouriteAsk by remember { mutableStateOf<Channel?>(null) }
     var hideAsk by remember { mutableStateOf<Category?>(null) }
     val isTv = vm.appMode == AppMode.TV
@@ -154,6 +156,7 @@ fun GuideScreen(vm: TvViewModel) {
             },
         )
     }
+    }
 }
 
 // ---- Wide (TV / tablet) layout ------------------------------------------------------------------
@@ -171,7 +174,7 @@ private fun WideGuide(
     var railExpanded by remember { mutableStateOf(true) }
     var railHasFocus by remember { mutableStateOf(false) }
     val railWidth by animateDpAsState(
-        targetValue = if (railExpanded || !isTv) 240.dp else 0.dp,
+        targetValue = if (railExpanded || !isTv) (if (app.easytv.BuildConfig.IS_MOBILE) 200.dp else 240.dp) else 0.dp,
         label = "railWidth",
     )
     val railFocus = remember { FocusRequester() }
@@ -366,7 +369,7 @@ private fun GuidePreview(
     Row(
         Modifier
             .fillMaxWidth()
-            .height(212.dp)
+            .height(if (app.easytv.BuildConfig.IS_MOBILE) 160.dp else 212.dp)
             .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
         // ---- Logo / "watch" card ----
@@ -765,8 +768,8 @@ private fun CompactGuide(vm: TvViewModel, now: Long, onHoldChannel: (Channel) ->
     Column(Modifier.fillMaxSize()) {
         LazyRow(
             Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             item {
                 FilterChip(
@@ -793,14 +796,16 @@ private fun CompactGuide(vm: TvViewModel, now: Long, onHoldChannel: (Channel) ->
         }
         Text(
             "Tap a channel to watch. $holdWords for $holdSecondsText to save it to Favourites.",
-            style = MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
         )
         LazyColumn(
-            Modifier.weight(1f).padding(horizontal = 8.dp),
-            contentPadding = PaddingValues(vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            Modifier.weight(1f).padding(horizontal = 6.dp),
+            contentPadding = PaddingValues(vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             items(vm.channelsShown, key = { it.id }) { channel ->
                 LaunchedEffect(channel.id, vm.guideVersion) { vm.ensureGuide(channel) }
@@ -810,7 +815,7 @@ private fun CompactGuide(vm: TvViewModel, now: Long, onHoldChannel: (Channel) ->
                         .fillMaxWidth()
                         .background(MaterialTheme.colorScheme.surface, CELL_SHAPE)
                         .clickOrHold(onClick = { vm.watch(channel) }, onHold = { onHoldChannel(channel) })
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
@@ -819,8 +824,8 @@ private fun CompactGuide(vm: TvViewModel, now: Long, onHoldChannel: (Channel) ->
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.width(30.dp),
                     )
-                    AsyncImage(model = channel.logoUrl, contentDescription = null, modifier = Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)))
-                    Spacer(Modifier.width(12.dp))
+                    AsyncImage(model = channel.logoUrl, contentDescription = null, modifier = Modifier.size(36.dp).clip(RoundedCornerShape(9.dp)))
+                    Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
                         Text(channel.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Spacer(Modifier.height(2.dp))
@@ -833,14 +838,14 @@ private fun CompactGuide(vm: TvViewModel, now: Long, onHoldChannel: (Channel) ->
                             overflow = TextOverflow.Ellipsis,
                         )
                         if (nowProg != null) {
-                            Spacer(Modifier.height(6.dp))
+                            Spacer(Modifier.height(4.dp))
                             LinearProgressIndicator(
                                 progress = { progressOf(nowProg, now) },
                                 modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)),
                             )
                         }
                         info?.next?.let { next ->
-                            Spacer(Modifier.height(3.dp))
+                            Spacer(Modifier.height(2.dp))
                             Text(
                                 "Next  ${time(next.startMillis)}  ${next.title}",
                                 style = MaterialTheme.typography.bodyMedium,
