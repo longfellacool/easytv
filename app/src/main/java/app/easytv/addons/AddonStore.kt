@@ -95,6 +95,23 @@ class AddonStore(context: Context, private val client: StremioClient) {
         return incoming.size
     }
 
+    /**
+     * Adds the add-ons from a Stremio account (manifest link, manifest text). Ones already here
+     * are updated. Returns how many were new.
+     */
+    @Synchronized
+    fun addFromAccount(list: List<Pair<String, String>>): Int {
+        val incoming = list.mapNotNull { (raw, text) ->
+            val url = StremioClient.normaliseUrl(raw) ?: return@mapNotNull null
+            if (client.parseManifest(url, text) == null) null else url to text
+        }
+        val have = savedEntries()
+        val haveUrls = have.map { it.first.lowercase() }.toSet()
+        val urls = incoming.map { it.first.lowercase() }.toSet()
+        write(have.filterNot { it.first.lowercase() in urls } + incoming)
+        return incoming.count { it.first.lowercase() !in haveUrls }
+    }
+
     private fun savedEntries(): List<Pair<String, String>> {
         val raw = prefs.getString(KEY, null) ?: return emptyList()
         val array = runCatching { Json.parseToJsonElement(raw) as? JsonArray }.getOrNull() ?: return emptyList()

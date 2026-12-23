@@ -30,6 +30,7 @@ import app.easytv.addons.LinkChecker
 import app.easytv.addons.WatchProgressStore
 import app.easytv.addons.WatchEntry
 import app.easytv.addons.MyListStore
+import app.easytv.addons.StremioAccount
 import app.easytv.comfort.LockStore
 import app.easytv.addons.Episode
 import app.easytv.addons.MetaItem
@@ -1384,11 +1385,77 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         addonMessage = null
         viewModelScope.launch {
             val total = addons.size
-            val updated = withContext(Dispatchers.IO) { addonStore.refreshAll() }
+            val updated = withContext(Dispatchers.IO) {
+                // Signed in to Stremio: pick up add-ons added to the account since last time.
+                if (stremioAccount.email != null) stremioAccount.addons().onSuccess { addonStore.addFromAccount(it) }
+                addonStore.refreshAll()
+            }
             catalogItems.clear()
             addonMessage = if (total == 0) "No add-ons installed yet." else "Refreshed $updated of $total add-ons."
             addonBusy = false
         }
+    }
+
+    // ---- Stremio account ----
+
+    private val stremioAccount = StremioAccount(app, http)
+
+    /** The Stremio account signed in on this device, or null. */
+    var stremioEmail by mutableStateOf(stremioAccount.email)
+        private set
+    var stremioBusy by mutableStateOf(false)
+        private set
+    /** The last result, and whether it was a problem. */
+    var stremioMessage by mutableStateOf<Pair<String, Boolean>?>(null)
+        private set
+
+    /** Signs in and brings over the account's add-ons. */
+    fun stremioSignIn(email: String, password: String) {
+        if (stremioBusy) return
+        stremioBusy = true
+        stremioMessage = null
+        viewModelScope.launch {
+            val message = withContext(Dispatchers.IO) { stremioSignInNow(email, password) }
+            stremioMessage = message
+            stremioBusy = false
+        }
+    }
+
+    /** The same, for the phone page (already on a background thread). */
+    fun stremioSignInNow(email: String, password: String): Pair<String, Boolean> {
+        if (email.isBlank() || password.isEmpty()) return "Enter your Stremio email and password." to true
+        stremioAccount.signIn(email, password)?.let { return it to true }
+        viewModelScope.launch(Dispatchers.Main) { stremioEmail = stremioAccount.email }
+        return syncStremioNow()
+    }
+
+    /** Fetches the account's add-ons again (new ones are added; nothing is removed). */
+    fun stremioSync() {
+        if (stremioBusy) return
+        stremioBusy = true
+        stremioMessage = null
+        viewModelScope.launch {
+            stremioMessage = withContext(Dispatchers.IO) { syncStremioNow() }
+            stremioBusy = false
+        }
+    }
+
+    private fun syncStremioNow(): Pair<String, Boolean> {
+        val list = stremioAccount.addons().getOrElse { return (it.message ?: "Couldn't get your Stremio add-ons.") to true }
+        val added = addonStore.addFromAccount(list)
+        viewModelScope.launch(Dispatchers.Main) { catalogItems.clear(); similarItems.clear() }
+        return when {
+            list.isEmpty() -> "Signed in, but there are no add-ons on this Stremio account yet." to false
+            added == 0 -> "All ${list.size} add-ons from Stremio are here and up to date." to false
+            else -> "Added $added add-on${if (added == 1) "" else "s"} from Stremio (${list.size} on the account)." to false
+        }
+    }
+
+    /** Signs out. The add-ons already brought over stay. */
+    fun stremioSignOut() {
+        viewModelScope.launch(Dispatchers.IO) { stremioAccount.signOut() }
+        stremioEmail = null
+        stremioMessage = "Signed out of Stremio. Your add-ons are still here; remove any you don't want in Settings." to false
     }
 
     // ==== Main menu: TV GUIDE / SPORTS HUB =====================================================

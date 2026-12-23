@@ -25,7 +25,13 @@ import kotlinx.coroutines.flow.asStateFlow
  * add an add-on by pasting its link, or remove one. Every change needs the six-digit code shown
  * on the TV; five wrong codes end the session. Nothing goes through the internet.
  */
-class AddonServer(private val store: AddonStore) {
+class AddonServer(
+    private val store: AddonStore,
+    /** Phone page "Sign in to Stremio": signs in and brings the add-ons over; returns (message, isProblem). */
+    private val onStremio: ((email: String, password: String) -> Pair<String, Boolean>)? = null,
+    /** The Stremio email signed in on the TV, for the page to show. */
+    private val stremioEmail: () -> String? = { null },
+) {
 
     data class Session(val url: String, val code: String, val host: String, val port: Int) {
         val shortUrl: String get() = "$host:$port"
@@ -96,7 +102,16 @@ class AddonServer(private val store: AddonStore) {
             PairingHttp.parseHeader(line)?.let { (k, v) -> headers[k] = v }
         }
         val length = (headers["content-length"]?.toIntOrNull() ?: 0).coerceAtMost(16 * 1024)
-        val body = if (length > 0) CharArray(length).let { buf -> String(buf, 0, reader.read(buf, 0, length).coerceAtLeast(0)) } else ""
+        val body = if (length > 0) {
+            val buf = CharArray(length)
+            var got = 0
+            while (got < length) {
+                val n = reader.read(buf, got, length - got)
+                if (n < 0) break
+                got += n
+            }
+            String(buf, 0, got)
+        } else ""
         val form = PairingHttp.parseFormEncoded(body)
 
         val supplied = query["t"] ?: form["t"] ?: ""
@@ -107,7 +122,7 @@ class AddonServer(private val store: AddonStore) {
         }
         when {
             method == "GET" -> page(out, null)
-            method == "POST" && (path.startsWith("/add") || path.startsWith("/remove")) -> {
+            method == "POST" && (path.startsWith("/add") || path.startsWith("/remove") || path.startsWith("/stremio")) -> {
                 if (!PairingHttp.secretsMatch(form["code"].orEmpty().filter(Char::isDigit), code)) {
                     wrongCodes++
                     if (wrongCodes >= 5) {
@@ -117,6 +132,12 @@ class AddonServer(private val store: AddonStore) {
                         return
                     }
                     page(out, "That code doesn't match the one on the TV. ${5 - wrongCodes} attempts left." to true)
+                    return
+                }
+                if (path.startsWith("/stremio")) {
+                    val result = onStremio?.invoke(form["email"].orEmpty(), form["password"].orEmpty())
+                        ?: ("Stremio sign-in isn't available here." to true)
+                    page(out, result)
                     return
                 }
                 if (path.startsWith("/add")) {
@@ -134,7 +155,7 @@ class AddonServer(private val store: AddonStore) {
     }
 
     private fun page(out: OutputStream, notice: Pair<String, Boolean>?) {
-        out.write(PairingHttp.httpResponse("200 OK", "text/html", AddonPage.manager(token, store.addons.value, notice)))
+        out.write(PairingHttp.httpResponse("200 OK", "text/html", AddonPage.manager(token, store.addons.value, notice, stremio = onStremio != null, stremioEmail = stremioEmail())))
     }
 
     private fun lanAddress(): String? {
@@ -155,10 +176,22 @@ class AddonServer(private val store: AddonStore) {
 /** The phone's add-on manager page: one self-contained document, no outside requests. */
 object AddonPage {
 
-    fun manager(token: String, addons: List<Addon>, notice: Pair<String, Boolean>?): String = page(
+    fun manager(token: String, addons: List<Addon>, notice: Pair<String, Boolean>?, stremio: Boolean = false, stremioEmail: String? = null): String = page(
         buildString {
             append("<h1>Easy TV add-ons</h1><p class=\"sub\">Add or remove Stremio add-ons on your TV.</p>")
             notice?.let { (text, error) -> append("<div class=\"${if (error) "error" else "ok"}\">${esc(text)}</div>") }
+            if (stremio) {
+                append("<h2>Stremio account</h2>")
+                if (stremioEmail != null) append("<p class=\"sub\">Signed in on the TV as ${esc(stremioEmail)}. Sign in again to bring over newly added add-ons.</p>")
+                else append("<p class=\"sub\">Sign in and every add-on on your Stremio account is added to Movies &amp; TV Shows on the TV.</p>")
+                append("<form method=\"post\" action=\"/stremio\"><input type=\"hidden\" name=\"t\" value=\"${esc(token)}\">")
+                append("<label for=\"email\">Stremio email</label><input id=\"email\" name=\"email\" type=\"email\" required autocomplete=\"username\" autocapitalize=\"off\">")
+                append("<label for=\"password\">Password</label><input id=\"password\" name=\"password\" type=\"password\" required autocomplete=\"current-password\">")
+                append("<label for=\"scode\">Code shown on the TV</label>")
+                append("<input id=\"scode\" name=\"code\" class=\"code\" type=\"text\" inputmode=\"numeric\" maxlength=\"6\" required placeholder=\"000000\">")
+                append("<p class=\"hint\">Your password goes from this phone to the TV over your Wi-Fi, then to Stremio. The TV keeps only Stremio's sign-in key, not the password.</p>")
+                append("<button type=\"submit\">Sign in to Stremio</button></form>")
+            }
             append("<h2>Add an add-on</h2>")
             append("<form method=\"post\" action=\"/add\" autocomplete=\"off\"><input type=\"hidden\" name=\"t\" value=\"${esc(token)}\">")
             append("<label for=\"url\">Add-on link</label>")
@@ -191,7 +224,7 @@ object AddonPage {
           h1 { color:#ffd60a; margin:0 0 4px; } h2 { margin:28px 0 8px; font-size:1.15rem; }
           .sub,.hint,.privacy,.url,.ver { color:#ccc; } .hint,.url,.privacy { font-size:.85rem; }
           label { display:block; font-weight:600; margin:14px 0 6px; }
-          input[type=text] { width:100%; box-sizing:border-box; padding:13px; font-size:17px; background:#151515; color:#fff; border:1px solid #555; border-radius:10px; }
+          input[type=text], input[type=email], input[type=password] { width:100%; box-sizing:border-box; padding:13px; font-size:17px; background:#151515; color:#fff; border:1px solid #555; border-radius:10px; }
           input:focus { outline:none; border-color:#ffd60a; }
           .code { letter-spacing:.3em; text-align:center; font-weight:700; } .small { width:9em !important; display:inline-block; letter-spacing:.15em; }
           button { width:100%; margin-top:16px; padding:15px; font-size:17px; font-weight:700; background:#ffd60a; color:#000; border:0; border-radius:10px; }

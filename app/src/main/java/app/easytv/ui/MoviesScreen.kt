@@ -246,6 +246,7 @@ private fun ContinueCard(entry: WatchEntry, onClick: () -> Unit, onHold: () -> U
 @Composable
 private fun SearchBar(vm: TvViewModel, showsTab: Boolean) {
     var text by rememberSaveable { mutableStateOf(vm.searchQuery) }
+    var stremioOpen by remember { mutableStateOf(false) }
     Row(
         Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -267,7 +268,15 @@ private fun SearchBar(vm: TvViewModel, showsTab: Boolean) {
         if (vm.searchMovies != null || vm.searchShows != null || vm.searching) {
             OutlinedButton(onClick = { text = ""; vm.clearSearch() }) { Text("Clear") }
         }
+        // Stremio account: sign in to bring its add-ons here.
+        OutlinedButton(onClick = { stremioOpen = true }) {
+            Text(
+                if (isCompactScreen()) (if (vm.stremioEmail != null) "✓" else "Stremio")
+                else if (vm.stremioEmail != null) "✓  Stremio" else "Sign in to Stremio",
+            )
+        }
     }
+    if (stremioOpen) StremioDialog(vm, onClose = { stremioOpen = false })
 }
 
 @Composable
@@ -394,6 +403,8 @@ private fun PosterCard(item: MetaItem, onClick: () -> Unit, modifier: Modifier =
 @Composable
 private fun NoAddons(vm: TvViewModel) {
     val focus = remember { FocusRequester() }
+    var stremioOpen by remember { mutableStateOf(false) }
+    if (stremioOpen) StremioDialog(vm, onClose = { stremioOpen = false })
     LaunchedEffect(Unit) { awaitFrame(); runCatching { focus.requestFocus() } }
     Column(
         Modifier.fillMaxSize().padding(48.dp),
@@ -410,8 +421,9 @@ private fun NoAddons(vm: TvViewModel) {
             modifier = Modifier.widthIn(max = 700.dp),
         )
         Spacer(Modifier.height(24.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Button(onClick = vm::openSettings, modifier = Modifier.focusRequester(focus)) { Text("Open Settings") }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+            Button(onClick = { stremioOpen = true }, modifier = Modifier.focusRequester(focus)) { Text("Sign in to Stremio") }
+            OutlinedButton(onClick = vm::openSettings) { Text("Open Settings") }
             OutlinedButton(onClick = { vm.installAddon(CINEMETA_URL) }, enabled = !vm.addonBusy) {
                 Text(if (vm.addonBusy) "Adding…" else "Add Cinemeta (free listings)")
             }

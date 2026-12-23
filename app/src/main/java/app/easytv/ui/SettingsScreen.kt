@@ -419,6 +419,9 @@ private fun AddonsSection(vm: TvViewModel) {
     var link by rememberSaveable { mutableStateOf("") }
     var showPhone by remember { mutableStateOf(false) }
 
+    StremioAccountCard(vm)
+    Spacer(Modifier.height(28.dp))
+
     Text("Stremio add-ons", style = MaterialTheme.typography.headlineSmall)
     Spacer(Modifier.height(6.dp))
     Text(
@@ -484,8 +487,8 @@ private fun AddonsSection(vm: TvViewModel) {
 
 /** The QR code and code for managing add-ons from a phone, while the dialog is open. */
 @Composable
-private fun AddonPhoneDialog(vm: TvViewModel, onClose: () -> Unit) {
-    val server = remember { AddonServer(vm.addonStore) }
+internal fun AddonPhoneDialog(vm: TvViewModel, onClose: () -> Unit, title: String = "Manage add-ons from your phone") {
+    val server = remember { AddonServer(vm.addonStore, onStremio = vm::stremioSignInNow, stremioEmail = { vm.stremioEmail }) }
     val state by server.state.collectAsState()
     DisposableEffect(Unit) {
         server.start()
@@ -496,7 +499,7 @@ private fun AddonPhoneDialog(vm: TvViewModel, onClose: () -> Unit) {
 
     AlertDialog(
         onDismissRequest = onClose,
-        title = { Text("Manage add-ons from your phone") },
+        title = { Text(title) },
         text = {
             when (val s = state) {
                 is AddonServer.State.Listening -> {
